@@ -15,6 +15,7 @@ Covers:
    endpoint helpers.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -400,7 +401,10 @@ def test_detect_provider_routes_antigravity_and_keeps_chatgpt_intact():
 
 def test_build_chat_url_antigravity_uses_v1internal_stream(no_dns):
     url = endpoint_resolver.build_chat_url("https://daily-cloudcode-pa.googleapis.com/antigravity")
-    assert url == f"{_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse"
+    # The stored chat URL stays query-free; llm_core appends ``?alt=sse``
+    # when it builds the actual streaming request target.
+    assert url == f"{_CLOUDCODE_BASE}/v1internal:streamGenerateContent"
+    assert "?" not in url
 
 
 def test_build_chat_url_chatgpt_subscription_still_appends_responses(no_dns):
@@ -881,3 +885,141 @@ def test_usage_module_antigravity_endpoint_helpers():
         "chatgptTitle": "ChatGPT · codex00",
         "emptyTitle": "",
     }
+
+
+# ── 8. Cloud Code platform metadata & context window resolution ────────────────
+
+def test_platform_user_agent_pins_current_cli_version():
+    ua = ag.platform_user_agent()
+    assert ua.startswith("antigravity/cli/1.5.32 ")
+    assert "aidev_client" in ua
+    assert "auth_method=consumer" in ua
+
+
+def test_endpoint_cost_tracked_false_for_antigravity_routes():
+    # Both the stored query-free stream URL and the legacy ``?alt=sse`` form
+    # are subscription routes: token cost must not be tracked for them.
+    assert endpoint_resolver.endpoint_cost_tracked(
+        f"{_CLOUDCODE_BASE}/v1internal:streamGenerateContent") is False
+    assert endpoint_resolver.endpoint_cost_tracked(
+        f"{_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse") is False
+    assert endpoint_resolver.endpoint_cost_tracked(
+        "https://daily-cloudcode-pa.googleapis.com/antigravity") is False
+    # A generic global API host is still cost-tracked.
+    assert endpoint_resolver.endpoint_cost_tracked(
+        "https://api.example.com/v1/chat/completions") is True
+
+
+def test_max_allowed_output_tokens_and_thinking_tags():
+    assert ag._max_allowed_output_tokens("gemini-4-neon-high") == 262144
+    assert ag._max_allowed_output_tokens("gemini-4-carbon-low") == 262144
+    assert ag._max_allowed_output_tokens("claude-opus-5-5-high") == 128000
+    assert ag._max_allowed_output_tokens("claude-sonnet-5-5-medium") == 128000
+    assert ag._max_allowed_output_tokens("gpt-5.2-codex") == 65536
+    assert ag._model_encodes_thinking_level("gemini-4-neon-xhigh") is True
+    assert ag._model_encodes_thinking_level("claude-opus-5-5-high") is True
+    assert ag._model_encodes_thinking_level("gemini-3.1-pro") is False
+
+
+def test_fetch_available_models_hides_internal_and_unlabeled(monkeypatch):
+    payload = {"models": {
+        "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon XHigh"},
+        "gemini-4-neon-high": {"displayName": "Gemini 4 Neon High"},
+        "gemini-4-carbon-low": {"displayName": "Gemini 4 Carbon Low"},
+        "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen Medium"},
+        "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 High"},
+        "claude-sonnet-5-5-medium": {"displayName": "Claude Sonnet 5.5 Medium"},
+        "gemini-3-flash-low": {"displayName": "Gemini 3 Flash Low"},
+        # Internal variants stay hidden while labeled models exist.
+        "gemini-4-hydrogen-sonar": {"displayName": None, "isInternal": True},
+        "gemini-3.8-flash-tiered": {"isInternal": True},
+        # Blank display name on a labeled family: hidden too.
+        "gemini-3.1-pro-high": {"displayName": "   "},
+    }}
+    monkeypatch.setattr(
+        ag, "fetch_available_models_payload", lambda token, timeout=12.0: payload)
+    ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    try:
+        models = ag.fetch_available_models("tok-ag")
+        catalog = dict(ag.ANTIGRAVITY_MODEL_CATALOG_CACHE)
+    finally:
+        ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    assert models == [
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+        "gemini-4-carbon-low",
+        "gemini-4-hydrogen-medium",
+        "claude-opus-5-5-high",
+        "claude-sonnet-5-5-medium",
+        "gemini-3-flash-low",
+    ]
+    assert "gemini-4-hydrogen-sonar" not in models
+    assert "gemini-3.8-flash-tiered" not in models
+    assert "gemini-3.1-pro-high" not in models
+    # -xhigh variants advertise the xhigh reasoning level by default.
+    assert catalog["gemini-4-neon-xhigh"] == {
+        "default_reasoning_level": "xhigh",
+        "supported_reasoning_levels": ["low", "medium", "high", "xhigh"],
+        "display_name": "Gemini 4 Neon XHigh",
+    }
+    assert catalog["gemini-4-neon-high"]["default_reasoning_level"] == "high"
+    # flash models keep the legacy none/low/medium/high ladder.
+    assert catalog["gemini-3-flash-low"][
+        "supported_reasoning_levels"] == ["none", "low", "medium", "high"]
+
+
+def test_fetch_available_models_keeps_stub_entries_without_display_names(monkeypatch):
+    # No entry carries a displayName: unlabeled models — including bare {}
+    # stub maps — must survive instead of being filtered out, and the catalog
+    # falls back to the model id as a synthetic display name.
+    payload = {"models": {
+        "claude-opus-5-5-high": {},
+        "gemini-4-neon-high": {},
+        "gemini-4-carbon-low": {"displayName": None},
+    }}
+    monkeypatch.setattr(
+        ag, "fetch_available_models_payload", lambda token, timeout=12.0: payload)
+    ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    try:
+        models = ag.fetch_available_models("tok-ag")
+        catalog = dict(ag.ANTIGRAVITY_MODEL_CATALOG_CACHE)
+    finally:
+        ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    assert models == [
+        "gemini-4-neon-high",
+        "gemini-4-carbon-low",
+        "claude-opus-5-5-high",
+    ]
+    assert catalog["gemini-4-neon-high"]["display_name"] == "gemini-4-neon-high"
+    assert catalog["gemini-4-carbon-low"]["display_name"] == "gemini-4-carbon-low"
+
+
+def test_model_context_resolves_antigravity_stream_urls_without_query():
+    import src.model_context as model_context
+
+    plain = f"{_CLOUDCODE_BASE}/v1internal:streamGenerateContent"
+    legacy_sse = f"{plain}?alt=sse"
+    model_context._context_cache.clear()
+    try:
+        for url in (plain, legacy_sse):
+            # Neither stored form may raise ValueError; the known-table
+            # windows win over the bare DEFAULT_CONTEXT fallback.
+            assert model_context.get_context_length_known(
+                url, "gemini-4-neon-high") == (1048576, True)
+            assert model_context.get_context_length(url, "gemini-4-neon-high") == 1048576
+            assert model_context.get_context_length_known(
+                url, "claude-opus-5-5-high") == (1000000, True)
+            assert model_context.get_context_length(url, "claude-opus-5-5-high") == 1000000
+    finally:
+        model_context._context_cache.clear()
+
+
+def test_resolve_effective_context_accepts_legacy_sse_query_url():
+    from src.agent_runtime import context_resolution
+
+    resolution = asyncio.run(context_resolution.resolve_effective_context(
+        f"{_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse",
+        "gemini-4-neon-high",
+    ))
+    assert resolution.effective == 1048576
+    assert resolution.budget_limit == 1048576

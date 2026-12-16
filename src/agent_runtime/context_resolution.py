@@ -350,9 +350,16 @@ async def _probe(endpoint_url, model, headers, is_local, observations, errors, t
                     ContextObservation(ContextEvidence.RUNTIME_CONFIRMED, n_ctx, source)
                 )
 
-        # Copilot's catalog needs headers this layer does not own; an
-        # unauthenticated probe only fails. Its models are table-covered.
-        if is_copilot_base(endpoint_url):
+        # Copilot and subscription providers (ChatGPT Codex, Antigravity) do not
+        # expose unauthenticated OpenAI /models endpoints; short-circuit before
+        # build_models_url (which also protects legacy stored query URLs).
+        from src.chatgpt_subscription import is_chatgpt_subscription_base
+        from src.antigravity_subscription import is_antigravity_subscription_base
+        if (
+            is_copilot_base(endpoint_url)
+            or is_chatgpt_subscription_base(endpoint_url)
+            or is_antigravity_subscription_base(endpoint_url)
+        ):
             errors.append("models:unsupported_endpoint")
             return
         # URL building may resolve the host (DNS, tailscale lookup); keep that

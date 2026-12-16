@@ -136,6 +136,8 @@ REQUEST_TIMEOUT = 5
 # Substring matching — use the shortest unique prefix so variants get caught.
 KNOWN_CONTEXT_WINDOWS = {
     # --- Anthropic ---
+    'claude-opus-5-5': 1000000,
+    'claude-sonnet-5-5': 1000000,
     'claude-sonnet-4-5': 200000,
     'claude-sonnet-4-6': 200000,
     'claude-sonnet-4': 200000,
@@ -179,6 +181,8 @@ KNOWN_CONTEXT_WINDOWS = {
     'deepseek-flash': 64000,
 
     # --- Google ---
+    'gemini-4-': 1048576,
+    'gemini-3': 1048576,
     'gemini-2.5-pro': 1048576,
     'gemini-2.5-flash': 1048576,
     'gemini-2.0-flash': 1048576,
@@ -529,7 +533,13 @@ def _query_context_length(endpoint_url: str, model: str) -> Tuple[int, bool]:
     # picker models are major API models covered by the known-context table, so
     # rely on that instead of a doomed network call.
     from src.copilot import is_copilot_base
-    if is_copilot_base(endpoint_url):
+    from src.chatgpt_subscription import is_chatgpt_subscription_base
+    from src.antigravity_subscription import is_antigravity_subscription_base
+    if (
+        is_copilot_base(endpoint_url)
+        or is_chatgpt_subscription_base(endpoint_url)
+        or is_antigravity_subscription_base(endpoint_url)
+    ):
         if known:
             logger.info(f"Using known context window for {model}: {known}")
             return known, True

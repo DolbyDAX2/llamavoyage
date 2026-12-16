@@ -60,9 +60,12 @@ ANTIGRAVITY_OAUTH_SCOPES = (
     "https://www.googleapis.com/auth/experimentsandconfigs",
 )
 
-_ANTIGRAVITY_USER_AGENT_VERSION = "1.1.13"
+_ANTIGRAVITY_USER_AGENT_VERSION = "1.5.32"
 _REMOVED_MODEL_PREFIXES = ("claude-sonnet-4-6", "claude-opus-4-6", "gpt-oss-120b")
 _PRIORITY_PREFIXES = (
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "gemini-3.8",
@@ -766,17 +769,38 @@ def fetch_available_models_payload(
 def fetch_available_models(access_token: str, timeout: float = 12.0) -> List[str]:
     payload = fetch_available_models_payload(access_token, timeout=timeout)
     models_map = payload.get("models") or {}
-    supported = [mid for mid in models_map.keys() if isinstance(mid, str) and _is_supported_model(mid)]
-    for mid in supported:
-        info = models_map.get(mid) or {}
+    has_display_names = any(
+        isinstance(v, dict) and str(v.get("displayName") or "").strip()
+        for v in models_map.values()
+    )
+    supported: List[str] = []
+    for mid, raw_info in models_map.items():
+        if not isinstance(mid, str) or not _is_supported_model(mid):
+            continue
+        info = raw_info if isinstance(raw_info, dict) else {}
+        if info.get("isInternal"):
+            continue
+        display_name = str(info.get("displayName") or "").strip()
+        if has_display_names and not display_name:
+            continue
+        supported.append(mid)
         if "gemini" in mid.lower() or "claude" in mid.lower():
             levels = ["low", "medium", "high"]
+            if mid.endswith("-xhigh"):
+                levels = ["low", "medium", "high", "xhigh"]
+                default_level = "xhigh"
+            elif mid.endswith("-high"):
+                default_level = "high"
+            elif mid.endswith("-medium"):
+                default_level = "medium"
+            else:
+                default_level = "low"
             if "flash" in mid.lower() or "2.5" in mid.lower():
                 levels = ["none", "low", "medium", "high"]
             ANTIGRAVITY_MODEL_CATALOG_CACHE[mid] = {
-                "default_reasoning_level": "high" if mid.endswith("-high") else ("medium" if mid.endswith("-medium") else "low"),
+                "default_reasoning_level": default_level,
                 "supported_reasoning_levels": levels,
-                "display_name": info.get("displayName") or mid,
+                "display_name": display_name or mid,
             }
     return _sort_models(supported)
 
@@ -891,6 +915,9 @@ def to_http_exception(exc: Exception) -> HTTPException:
 # ── Cloud Code Assist request / response translation ───────────────────────────
 
 _MAX_OUTPUT_LIMITS = (
+    ("gemini-4-", 262144),
+    ("claude-opus-5-5", 128000),
+    ("claude-sonnet-5-5", 128000),
     ("claude-opus-4-6", 128000),
     ("flash-lite", 32768),
     ("flash-image", 32768),
@@ -911,7 +938,7 @@ def _model_encodes_thinking_level(model: str) -> bool:
     low = (model or "").lower().strip()
     return any(
         tag in low
-        for tag in ("-low", "-medium", "-high", "-extra-low", "-agent", "-thinking")
+        for tag in ("-low", "-medium", "-high", "-xhigh", "-extra-low", "-agent", "-thinking")
     )
 
 

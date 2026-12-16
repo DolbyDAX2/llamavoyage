@@ -49,6 +49,9 @@ def endpoint_cost_tracked(url: str, endpoint_kind: Optional[str] = None) -> bool
         path == "/backend-api/codex" or path.startswith("/backend-api/codex/")
     ):
         return False
+    from src.antigravity_subscription import is_antigravity_subscription_base
+    if is_antigravity_subscription_base(url):
+        return False
     kind = str(endpoint_kind or "auto").strip().lower()
     if kind == "local":
         return False
@@ -396,7 +399,7 @@ def build_chat_url(base: str) -> str:
         return _append_endpoint_path(base, "/responses")
     if provider == "antigravity-subscription":
         from src.antigravity_subscription import ANTIGRAVITY_CLOUDCODE_BASE
-        return f"{ANTIGRAVITY_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse"
+        return f"{ANTIGRAVITY_CLOUDCODE_BASE}/v1internal:streamGenerateContent"
     if _pathless_host(base, "api.openai.com"):
         base = _append_endpoint_path(base, "/v1")
     return _append_endpoint_path(base, "/chat/completions")
