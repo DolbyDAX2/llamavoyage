@@ -534,7 +534,15 @@ def _query_context_length(endpoint_url: str, model: str) -> Tuple[int, bool]:
     # rely on that instead of a doomed network call.
     from src.copilot import is_copilot_base
     from src.chatgpt_subscription import is_chatgpt_subscription_base
-    from src.antigravity_subscription import is_antigravity_subscription_base
+    from src.antigravity_subscription import (
+        get_antigravity_model_metadata,
+        is_antigravity_subscription_base,
+    )
+    if is_antigravity_subscription_base(endpoint_url):
+        ag_ctx = (get_antigravity_model_metadata(model) or {}).get("context_window")
+        if isinstance(ag_ctx, int) and ag_ctx > 0:
+            logger.info(f"Using Antigravity catalog context window for {model}: {ag_ctx}")
+            return ag_ctx, True
     if (
         is_copilot_base(endpoint_url)
         or is_chatgpt_subscription_base(endpoint_url)

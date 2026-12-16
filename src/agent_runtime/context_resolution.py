@@ -354,11 +354,22 @@ async def _probe(endpoint_url, model, headers, is_local, observations, errors, t
         # expose unauthenticated OpenAI /models endpoints; short-circuit before
         # build_models_url (which also protects legacy stored query URLs).
         from src.chatgpt_subscription import is_chatgpt_subscription_base
-        from src.antigravity_subscription import is_antigravity_subscription_base
+        from src.antigravity_subscription import (
+            get_antigravity_model_metadata,
+            is_antigravity_subscription_base,
+        )
+        if is_antigravity_subscription_base(endpoint_url):
+            ag_ctx = (get_antigravity_model_metadata(model) or {}).get("context_window")
+            if isinstance(ag_ctx, int) and ag_ctx > 0:
+                observations.append(ContextObservation(
+                    ContextEvidence.PROVIDER_ADVERTISED, int(ag_ctx), "antigravity_catalog",
+                ))
+            else:
+                errors.append("models:unsupported_endpoint")
+            return
         if (
             is_copilot_base(endpoint_url)
             or is_chatgpt_subscription_base(endpoint_url)
-            or is_antigravity_subscription_base(endpoint_url)
         ):
             errors.append("models:unsupported_endpoint")
             return

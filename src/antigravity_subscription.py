@@ -181,6 +181,9 @@ def is_antigravity_subscription_base(url: str) -> bool:
 
 
 def platform_user_agent() -> str:
+    from src.antigravity_releases import resolve_antigravity_cli_version
+
+    cli_version = resolve_antigravity_cli_version(fallback=_ANTIGRAVITY_USER_AGENT_VERSION)
     sys_name = platform.system().lower() or "linux"
     if sys_name == "darwin":
         os_type = "darwin"
@@ -194,7 +197,7 @@ def platform_user_agent() -> str:
     elif arch in {"aarch64", "arm64"}:
         arch = "arm64"
     return (
-        f"antigravity/cli/{_ANTIGRAVITY_USER_AGENT_VERSION} "
+        f"antigravity/cli/{cli_version} "
         f"(aidev_client; os_type={os_type}; arch={arch}; cl=964361259; auth_method=consumer)"
     )
 
@@ -708,12 +711,14 @@ def _model_family(model_id: str) -> str:
     return "unknown"
 
 
-def _is_supported_model(model_id: str) -> bool:
+def _is_supported_model(model_id: str, *, has_display_name: bool = False) -> bool:
     lower = model_id.lower().strip()
-    if not lower:
+    if not lower or lower.startswith("tab_"):
         return False
     if any(lower == p or lower.startswith(p + "-") for p in _REMOVED_MODEL_PREFIXES):
         return False
+    if has_display_name:
+        return True
     return _model_family(lower) in {"claude", "gemini", "gpt"}
 
 
@@ -813,6 +818,8 @@ def _infer_antigravity_model_metadata(
 
 
 def fetch_available_models(access_token: str, timeout: float = 12.0) -> List[str]:
+    from src.antigravity_releases import extract_catalog_model_limits
+
     payload = fetch_available_models_payload(access_token, timeout=timeout)
     models_map = payload.get("models") or {}
     has_display_names = any(
@@ -821,7 +828,7 @@ def fetch_available_models(access_token: str, timeout: float = 12.0) -> List[str
     )
     supported: List[str] = []
     for mid, raw_info in models_map.items():
-        if not isinstance(mid, str) or not _is_supported_model(mid):
+        if not isinstance(mid, str):
             continue
         info = raw_info if isinstance(raw_info, dict) else {}
         if info.get("isInternal"):
@@ -829,10 +836,15 @@ def fetch_available_models(access_token: str, timeout: float = 12.0) -> List[str
         display_name = str(info.get("displayName") or "").strip()
         if has_display_names and not display_name:
             continue
+        if not _is_supported_model(mid, has_display_name=bool(display_name)):
+            continue
         supported.append(mid)
+        limits = extract_catalog_model_limits(info)
         meta = _infer_antigravity_model_metadata(mid, display_name=display_name or mid)
-        if meta:
-            ANTIGRAVITY_MODEL_CATALOG_CACHE[mid] = meta
+        if meta or limits:
+            entry = dict(meta) if meta else {"display_name": display_name or mid}
+            entry.update(limits)
+            ANTIGRAVITY_MODEL_CATALOG_CACHE[mid] = entry
     return _sort_models(supported)
 
 
@@ -960,6 +972,10 @@ _MAX_OUTPUT_LIMITS = (
 
 
 def _max_allowed_output_tokens(model: str) -> int:
+    meta = get_antigravity_model_metadata(model) or {}
+    advertised = meta.get("max_output_tokens")
+    if isinstance(advertised, int) and advertised > 0:
+        return advertised
     low = (model or "").lower().strip()
     for needle, ceiling in _MAX_OUTPUT_LIMITS:
         if needle in low:

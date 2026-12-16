@@ -1113,3 +1113,253 @@ def test_resolve_effective_context_accepts_legacy_sse_query_url():
     ))
     assert resolution.effective == 1048576
     assert resolution.budget_limit == 1048576
+
+# ── Antigravity CLI release resolution (src/antigravity_releases.py) ─────────
+
+
+class _FakeReleasesResponse:
+    def __init__(self, status_code=200, payload=None):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+def _install_fake_releases_get(monkeypatch, outcome):
+    """Patch httpx.get for release fetches; returns the call ledger."""
+    import httpx as _httpx
+
+    import src.antigravity_releases as ag_rel
+
+    calls = []
+
+    def fake_get(url, *args, **kwargs):
+        calls.append((url, kwargs))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(_httpx, "get", fake_get)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("ANTIGRAVITY_USER_AGENT_VERSION", raising=False)
+    ag_rel.clear_release_version_cache()
+    return calls
+
+
+def test_parse_semver_variants():
+    import src.antigravity_releases as ag_rel
+
+    assert ag_rel.parse_semver("1.5.32") == (1, 5, 32)
+    assert ag_rel.parse_semver("v16.49") == (16, 49)
+    assert ag_rel.parse_semver("V2.0") == (2, 0)
+    assert ag_rel.parse_semver("1.2.3-beta.1") == (1, 2, 3)
+    assert ag_rel.parse_semver("1.2.3+build.5") == (1, 2, 3)
+    assert ag_rel.parse_semver(" 1.5.32 ") == (1, 5, 32)
+    for bad in ("", "v", "V", "abc", "1.x.3", "1..2", "-1", None, 16, 1.5):
+        assert ag_rel.parse_semver(bad) is None
+
+
+def test_pick_higher_version_semver_comparison():
+    import src.antigravity_releases as ag_rel
+
+    # 16.49 zero-pads against 1.5.32 → (16, 49, 0) > (1, 5, 32).
+    assert ag_rel.pick_higher_version("16.49") == "16.49"
+    assert ag_rel.pick_higher_version("v16.49") == "16.49"
+    assert ag_rel.pick_higher_version("1.5.33") == "1.5.33"
+    # Older or equal remote versions keep the fallback.
+    assert ag_rel.pick_higher_version("1.5.30") == "1.5.32"
+    assert ag_rel.pick_higher_version("1.5.32") == "1.5.32"
+    assert ag_rel.pick_higher_version("1.5.3") == "1.5.32"
+    # Invalid inputs fall back.
+    assert ag_rel.pick_higher_version("nonsense") == "1.5.32"
+    assert ag_rel.pick_higher_version(None) == "1.5.32"
+    assert ag_rel.pick_higher_version("") == "1.5.32"
+    assert ag_rel.pick_higher_version("16.49", fallback="20.0") == "20.0"
+
+
+def test_resolve_cli_version_newer_remote_updates_user_agent_and_caches(monkeypatch):
+    import httpx as _httpx
+
+    import src.antigravity_releases as ag_rel
+
+    calls = _install_fake_releases_get(
+        monkeypatch,
+        _FakeReleasesResponse(200, {"latest": {"cli": {"version": "16.49"}}}),
+    )
+    assert ag_rel.resolve_antigravity_cli_version() == "16.49"
+    assert "antigravity/cli/16.49" in ag.platform_user_agent()
+    # Second resolve + user-agent build are served from the TTL cache.
+    assert ag_rel.resolve_antigravity_cli_version() == "16.49"
+    assert "antigravity/cli/16.49" in ag.platform_user_agent()
+    assert len(calls) == 1
+    assert calls[0][0] == ag_rel.ANTIGRAVITY_RELEASES_URL
+
+
+def test_resolve_cli_version_older_remote_keeps_fallback(monkeypatch):
+    import src.antigravity_releases as ag_rel
+
+    calls = _install_fake_releases_get(
+        monkeypatch,
+        _FakeReleasesResponse(200, {"latest": {"cli": {"version": "1.5.30"}}}),
+    )
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert "antigravity/cli/1.5.32" in ag.platform_user_agent()
+    assert len(calls) == 1
+
+
+def test_resolve_cli_version_network_error_falls_back_with_backoff_cache(monkeypatch):
+    import httpx as _httpx
+
+    import src.antigravity_releases as ag_rel
+
+    calls = _install_fake_releases_get(
+        monkeypatch, _httpx.ConnectError("releases endpoint unreachable"),
+    )
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    # Backoff cache: the next call must not hit the network again.
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert "antigravity/cli/1.5.32" in ag.platform_user_agent()
+    assert len(calls) == 1
+
+
+def test_resolve_cli_version_non_200_and_bad_json_back_off(monkeypatch):
+    import src.antigravity_releases as ag_rel
+
+    calls = _install_fake_releases_get(monkeypatch, _FakeReleasesResponse(503, None))
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert len(calls) == 1
+
+    calls2 = _install_fake_releases_get(
+        monkeypatch, _FakeReleasesResponse(200, {"latest": {"cli": {}}}),
+    )
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert len(calls2) == 1
+
+
+def test_resolve_cli_version_env_override_skips_network(monkeypatch):
+    import src.antigravity_releases as ag_rel
+
+    calls = _install_fake_releases_get(
+        monkeypatch,
+        _FakeReleasesResponse(200, {"latest": {"cli": {"version": "16.49"}}}),
+    )
+    monkeypatch.setenv("ANTIGRAVITY_USER_AGENT_VERSION", "9.9.9")
+    assert ag_rel.resolve_antigravity_cli_version() == "9.9.9"
+    assert "antigravity/cli/9.9.9" in ag.platform_user_agent()
+    assert calls == []
+
+
+def test_resolve_cli_version_pytest_guard_skips_network(monkeypatch):
+    import src.antigravity_releases as ag_rel
+
+    calls = []
+    monkeypatch.setattr(
+        ag_rel.httpx, "get", lambda *args, **kwargs: calls.append(args),
+    )
+    monkeypatch.delenv("ANTIGRAVITY_USER_AGENT_VERSION", raising=False)
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_antigravity_subscription.py::guard")
+    ag_rel.clear_release_version_cache()
+    assert ag_rel.resolve_antigravity_cli_version() == "1.5.32"
+    assert calls == []
+    # force_refresh explicitly bypasses the pytest guard.
+    assert ag_rel.resolve_antigravity_cli_version(force_refresh=True) == "1.5.32"
+    assert len(calls) == 1
+
+
+def test_extract_catalog_model_limits():
+    import src.antigravity_releases as ag_rel
+
+    assert ag_rel.extract_catalog_model_limits({
+        "displayName": "Aurora 5 Pro",
+        "maxTokens": 2097152,
+        "maxOutputTokens": 131072,
+    }) == {"context_window": 2097152, "max_output_tokens": 131072}
+    assert ag_rel.extract_catalog_model_limits({"maxOutputTokens": 4096}) == {
+        "max_output_tokens": 4096,
+    }
+    # Non-positive / bool / non-int / missing values are omitted.
+    assert ag_rel.extract_catalog_model_limits({
+        "maxTokens": True, "maxOutputTokens": 0,
+    }) == {}
+    assert ag_rel.extract_catalog_model_limits({"maxTokens": -5, "maxOutputTokens": 1.5}) == {}
+    assert ag_rel.extract_catalog_model_limits(None) == {}
+    assert ag_rel.extract_catalog_model_limits("not-a-dict") == {}
+
+
+# ── Dynamic catalog limits for unknown future models ─────────────────────────
+
+
+_AURORA_INFO = {
+    "displayName": "Aurora 5 Pro",
+    "maxTokens": 2097152,
+    "maxOutputTokens": 131072,
+}
+
+
+def test_fetch_available_models_accepts_unknown_future_model_with_limits(monkeypatch):
+    payload = {"models": {
+        "aurora-5-pro": dict(_AURORA_INFO),
+        "gemini-3.1-pro-high": {"displayName": "Gemini 3.1 Pro"},
+        "tab_internal": {"displayName": "Tab"},
+        "claude-sonnet-4-6": {"displayName": "Removed"},
+    }}
+    monkeypatch.setattr(
+        ag, "fetch_available_models_payload",
+        lambda token, timeout=12.0, **kwargs: payload,
+    )
+    ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    try:
+        models = ag.fetch_available_models("test-token")
+        assert "aurora-5-pro" in models
+        assert "gemini-3.1-pro-high" in models
+        assert "tab_internal" not in models
+        assert "claude-sonnet-4-6" not in models
+        # Advertised limits land in the catalog cache and drive the cap.
+        entry = ag.get_antigravity_model_metadata("aurora-5-pro")
+        assert entry is not None
+        assert entry["context_window"] == 2097152
+        assert entry["max_output_tokens"] == 131072
+        assert ag._max_allowed_output_tokens("aurora-5-pro") == 131072
+    finally:
+        ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+
+
+def test_model_context_uses_antigravity_catalog_window_for_unknown_model():
+    import src.model_context as model_context
+
+    ag.ANTIGRAVITY_MODEL_CATALOG_CACHE["aurora-5-pro"] = {
+        "display_name": "Aurora 5 Pro",
+        "context_window": 2097152,
+        "max_output_tokens": 131072,
+    }
+    model_context._context_cache.clear()
+    try:
+        assert model_context.get_context_length_known(
+            _AG_BASE, "aurora-5-pro") == (2097152, True)
+    finally:
+        ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+        model_context._context_cache.clear()
+
+
+def test_resolve_effective_context_uses_antigravity_catalog_window():
+    from src.agent_runtime import context_resolution
+
+    ag.ANTIGRAVITY_MODEL_CATALOG_CACHE["aurora-5-pro"] = {
+        "display_name": "Aurora 5 Pro",
+        "context_window": 2097152,
+        "max_output_tokens": 131072,
+    }
+    context_resolution.clear_probe_cache()
+    try:
+        resolution = asyncio.run(context_resolution.resolve_effective_context(
+            _AG_BASE, "aurora-5-pro",
+        ))
+        assert resolution.effective == 2097152
+    finally:
+        ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+        context_resolution.clear_probe_cache()
