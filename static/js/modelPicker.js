@@ -10,12 +10,12 @@ import spinnerModule from './spinner.js';
 const API_BASE = window.location.origin;
 
 // ── Recent + Favorites persistence ──
-// Recent is auto-tracked (last 5 picks, most-recent-first) and lives in its
+// Recent is auto-tracked (last 3 picks, most-recent-first) and lives in its
 // own key. Favorites is the SAME key the sidebar Models section uses, so a
 // favorite toggled here shows up there and vice-versa.
 const RECENT_KEY = 'odysseus-model-recent';
 const FAVORITES_KEY = 'odysseus-model-favorites';
-const RECENT_MAX = 5;
+const RECENT_MAX = 3;
 // Catalogs at or below this size are small enough that hiding everything
 // behind search would be a regression — keep listing them in browse mode.
 const BROWSE_ALL_LIMIT = 12;
@@ -775,10 +775,10 @@ function _initModelPickerDropdown() {
       }
     }
 
-    // Provider / endpoint groups with collapsible sections.
-    const rest = all.filter(m => !shown.has(_pickerModelKey(m)));
+    // Provider / endpoint groups with collapsible sections — always keep every
+    // provider and model in place below even when pinned in Favorites/Recent.
     const groups = new Map();
-    rest.forEach(m => {
+    all.forEach(m => {
       const key = _providerGroupKey(m);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(m);
