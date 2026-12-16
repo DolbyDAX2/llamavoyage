@@ -80,6 +80,19 @@ html:not([data-voyage-custom="preset"]):not([data-voyage-scheme="light"]) body {
   --fg: #e2e4ed !important;          /* warm broken white / lavender */
   --red: #7c5cf6 !important;         /* saturated, calmed violet accent */
   --brand-color: #7c5cf6 !important; /* sidebar brand, welcome title/logo */
+  --accent: #7c5cf6 !important;
+  --accent-primary: #7c5cf6 !important;
+  --brand-mix-to: #e2e4ed !important;
+  --hamburger-color: #e2e4ed !important;
+  --sidebar-bg: #141622 !important;
+  --input-bg: #141622 !important;
+  --input-border: #23263b !important;
+  --user-bubble-bg: #1b1e31 !important;
+  --ai-bubble-bg: #141622 !important;
+  --bubble-border: #23263b !important;
+  --send-btn-bg: #7c5cf6 !important;
+  --send-btn-hover: #6a4de0 !important;
+  --toggle-active: #7c5cf6 !important;
 
   /* Voyage layer tokens (dark) */
   --lv-glass-bg: rgba(20, 22, 34, 0.75);
@@ -110,6 +123,19 @@ html[data-voyage-scheme="light"]:not([data-voyage-custom="preset"]) {
   --fg: #1d1e26 !important;          /* near-ink text */
   --red: #6246ea !important;         /* deep violet accent */
   --brand-color: #6246ea !important;
+  --accent: #6246ea !important;
+  --accent-primary: #6246ea !important;
+  --brand-mix-to: #1d1e26 !important;
+  --hamburger-color: #1d1e26 !important;
+  --sidebar-bg: #eae6de !important;
+  --input-bg: #eae6de !important;
+  --input-border: #d5cfc3 !important;
+  --user-bubble-bg: #e3ded4 !important;
+  --ai-bubble-bg: #eae6de !important;
+  --bubble-border: #d5cfc3 !important;
+  --send-btn-bg: #6246ea !important;
+  --send-btn-hover: #5238d4 !important;
+  --toggle-active: #6246ea !important;
 
   /* Voyage layer tokens (light) */
   --lv-glass-bg: rgba(244, 242, 238, 0.82);
