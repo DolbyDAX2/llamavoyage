@@ -240,17 +240,107 @@ def test_payload_thinking_variants_per_model_family():
     gen = p_oss["request"]["generationConfig"]
     assert gen["temperature"] == 0.5
     assert "thinkingConfig" not in gen
-    # Models that encode the level in their slug get the fixed budget.
+    # Gemini 3 models honor an explicit effort as a thinkingLevel tier
+    # instead of clamping to the legacy 10001 budget.
     p_encoded = ag.build_antigravity_payload(
         "gemini-3.1-pro-high", msgs, reasoning_effort="low")
     assert p_encoded["request"]["generationConfig"]["thinkingConfig"] == {
-        "includeThoughts": True, "thinkingBudget": 10001,
+        "includeThoughts": True, "thinkingLevel": "LOW",
     }
     # Claude maps effort to a budget and lifts maxOutputTokens around it.
     p_claude = ag.build_antigravity_payload("claude-opus-5-5", msgs, reasoning_effort="high")
     gen = p_claude["request"]["generationConfig"]
     assert gen["thinkingConfig"] == {"includeThoughts": True, "thinkingBudget": 24576}
     assert gen["maxOutputTokens"] == 49152  # min(24576 * 2, 65536)
+
+
+def test_payload_hydrogen_defaults_send_include_thoughts_only():
+    # Hydrogen models carry their own upstream thinkingLevel tier: with no
+    # explicit mode/effort the payload must enable thoughts without clamping
+    # to a hardcoded budget (legacy 10001 / zero-budget behavior is gone).
+    msgs = [{"role": "user", "content": "Hi"}]
+    for model in ("gemini-4-hydrogen-medium", "gemini-4-hydrogen-high"):
+        payload = ag.build_antigravity_payload(model, msgs)
+        assert payload["request"]["generationConfig"]["thinkingConfig"] == {
+            "includeThoughts": True,
+        }
+
+
+def test_payload_hydrogen_explicit_effort_budgets():
+    msgs = [{"role": "user", "content": "Hi"}]
+    expected = {
+        "low": {"includeThoughts": True, "thinkingBudget": 4096},
+        "medium": {"includeThoughts": True, "thinkingBudget": 10001},
+        "high": {"includeThoughts": True, "thinkingBudget": 24576},
+        "xhigh": {"includeThoughts": True, "thinkingBudget": 32768},
+        "none": {"thinkingBudget": 0, "includeThoughts": False},
+    }
+    for effort, cfg in expected.items():
+        payload = ag.build_antigravity_payload(
+            "gemini-4-hydrogen-medium", msgs, reasoning_effort=effort)
+        assert payload["request"]["generationConfig"]["thinkingConfig"] == cfg, effort
+
+
+def test_antigravity_metadata_restart_fallback_for_hydrogen():
+    # Even with a cold catalog cache (restart before any model fetch), the
+    # slug-inferred metadata still resolves hydrogen defaults and levels.
+    ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    try:
+        meta = ag.get_antigravity_model_metadata("gemini-4-hydrogen-medium")
+    finally:
+        ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
+    assert meta is not None
+    assert meta["default_reasoning_level"] == "medium"
+    assert "xhigh" in meta["supported_reasoning_levels"]
+
+
+def test_validate_reasoning_effort_accepts_antigravity_efforts():
+    from src import model_profiles
+
+    for effort in ("low", "medium", "high", "xhigh"):
+        assert model_profiles.validate_reasoning_effort_for_model(
+            "gemini-4-hydrogen-medium", effort) == effort
+    # Unsupported levels are rejected (None), including xhigh on a
+    # low/medium/high-only Claude slug and the "default" sentinel.
+    assert model_profiles.validate_reasoning_effort_for_model(
+        "claude-opus-5-5-high", "xhigh") is None
+    assert model_profiles.validate_reasoning_effort_for_model(
+        "gemini-4-hydrogen-medium", "default") is None
+
+
+def test_resolve_session_thinking_mode_for_antigravity_sessions():
+    from src.model_profiles import resolve_session_thinking_mode
+
+    ag_url = ag.ANTIGRAVITY_CLOUDCODE_BASE + "/v1internal:streamGenerateContent"
+
+    # Antigravity session with the UI Default state (thinking_mode="off")
+    # means "unset" upstream, not disabled thinking.
+    sess = SimpleNamespace(
+        model="gemini-4-hydrogen-medium", endpoint_url=ag_url, thinking_mode="off")
+    assert resolve_session_thinking_mode(sess) == (None, None)
+
+    # An effort-mode session default maps to (None, effort).
+    sess_effort = SimpleNamespace(
+        model="gemini-4-hydrogen-medium", endpoint_url=ag_url,
+        thinking_mode="effort:high")
+    assert resolve_session_thinking_mode(sess_effort) == (None, "high")
+
+    # An explicit thinking mode always wins over the session default.
+    assert resolve_session_thinking_mode(
+        sess, explicit_thinking_mode="off") == ("off", None)
+
+    # Generic non-toggle models keep the legacy off behavior.
+    gpt_sess = SimpleNamespace(
+        model="gpt-4o", endpoint_url="https://api.openai.com/v1",
+        thinking_mode="off")
+    assert resolve_session_thinking_mode(gpt_sess) == ("off", None)
+
+
+def test_effort_mode_maps_antigravity_efforts():
+    from routes.history.history_routes import _effort_mode
+
+    assert _effort_mode("gemini-4-hydrogen-medium", "high") == "effort:high"
+    assert _effort_mode("gemini-4-hydrogen-high", "medium") == "effort:medium"
 
 
 def test_payload_caps_max_output_tokens_per_model():

@@ -2,6 +2,7 @@
 
 from pathlib import PurePosixPath
 import re
+from typing import Any, Dict, Optional, Tuple
 
 
 AJAX_C375_MODEL_ID = "ajax_c375"
@@ -60,3 +61,62 @@ def supports_user_thinking_toggle(value: object) -> bool:
         "minimax", "m2-reap", "gemma", "stepfun", "step-3", "step3",
         "magistral", "mistral-small", "mistral-medium",
     ))
+
+
+def get_model_reasoning_metadata(model: object) -> Optional[Dict[str, Any]]:
+    """Return reasoning-effort metadata from ChatGPT or Antigravity catalogs."""
+    slug = str(model or "").strip()
+    if not slug:
+        return None
+    from src.chatgpt_subscription import get_chatgpt_model_metadata
+    meta = get_chatgpt_model_metadata(slug)
+    if meta:
+        return meta
+    from src.antigravity_subscription import get_antigravity_model_metadata
+    return get_antigravity_model_metadata(slug)
+
+
+def validate_reasoning_effort_for_model(model: object, effort: object) -> Optional[str]:
+    """Validate an effort string against any supported subscription catalog."""
+    if not effort:
+        return None
+    effort_clean = str(effort).strip().lower()
+    if effort_clean in {"", "default"}:
+        return None
+    meta = get_model_reasoning_metadata(model)
+    if not meta:
+        return None
+    supported = [str(lvl).strip().lower() for lvl in meta.get("supported_reasoning_levels", [])]
+    return effort_clean if effort_clean in supported else None
+
+
+def resolve_session_thinking_mode(
+    sess: Any,
+    *,
+    explicit_thinking_mode: Optional[str] = None,
+    explicit_reasoning_effort: Any = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve effective (thinking_mode, reasoning_effort) for a chat turn.
+
+    Sessions without an on/off toggle store ``thinking_mode == "off"`` as their
+    Default state. For Antigravity subscription routes, treat that session
+    default as unset (``None``) rather than disabling upstream thinking.
+    """
+    model = getattr(sess, "model", "") or ""
+    endpoint_url = getattr(sess, "endpoint_url", "") or ""
+    session_mode = str(getattr(sess, "thinking_mode", "") or "off").lower()
+
+    from src.antigravity_subscription import is_antigravity_subscription_base
+    is_antigravity = is_antigravity_subscription_base(endpoint_url)
+
+    thinking_mode = explicit_thinking_mode
+    if thinking_mode is None and session_mode in {"on", "off"}:
+        thinking_mode = None if (is_antigravity and session_mode == "off") else session_mode
+    if not supports_user_thinking_toggle(model) and not is_antigravity:
+        thinking_mode = "off"
+
+    raw_effort = explicit_reasoning_effort
+    if not raw_effort and session_mode.startswith("effort:"):
+        raw_effort = session_mode[7:].strip()
+    reasoning_effort = validate_reasoning_effort_for_model(model, raw_effort)
+    return thinking_mode, reasoning_effort

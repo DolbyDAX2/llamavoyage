@@ -189,8 +189,11 @@ def test_history_and_chat_routes_support_reasoning_effort():
     assert "mode = _effort_mode(session.model, raw_mode[7:])" in hist_src
 
     chat_src = (ROOT / "routes/chat_routes.py").read_text(encoding="utf-8")
-    assert "validate_reasoning_effort(sess.model, reasoning_effort)" in chat_src
-    assert "session_mode.startswith(\"effort:\")" in chat_src
+    assert "resolve_session_thinking_mode" in chat_src
+
+    profiles_src = (ROOT / "src/model_profiles.py").read_text(encoding="utf-8")
+    assert "validate_reasoning_effort_for_model" in profiles_src
+    assert 'session_mode.startswith("effort:")' in profiles_src
 
     sess_src = (ROOT / "routes/session_routes.py").read_text(encoding="utf-8")
     assert "session.thinking_mode = \"off\"" in sess_src

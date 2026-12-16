@@ -782,8 +782,8 @@ def setup_session_routes(
                 session.headers = {}
             if getattr(session, "thinking_mode", "").startswith("effort:"):
                 current_effort = session.thinking_mode[7:]
-                from src.chatgpt_subscription import get_chatgpt_model_metadata
-                meta = get_chatgpt_model_metadata(model)
+                from src.model_profiles import get_model_reasoning_metadata
+                meta = get_model_reasoning_metadata(model)
                 if not meta or current_effort not in [lvl.lower() for lvl in meta.get("supported_reasoning_levels", [])]:
                     session.thinking_mode = "off"
             elif getattr(session, "thinking_mode", "") in {"on", "off"}:

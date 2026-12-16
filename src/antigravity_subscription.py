@@ -766,6 +766,52 @@ def fetch_available_models_payload(
     return payload
 
 
+_ANTIGRAVITY_THINKING_EFFORT_BUDGETS = {
+    "low": 4096,
+    "medium": 10001,
+    "high": 24576,
+    "xhigh": 32768,
+}
+
+
+def _infer_antigravity_model_metadata(
+    slug: str,
+    *,
+    display_name: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Build reasoning-effort metadata for a Gemini/Claude Antigravity slug."""
+    key = str(slug or "").strip()
+    low = key.lower()
+    if not low or ("gemini" not in low and "claude" not in low):
+        return None
+    if "flash-image" in low or "nano-banana" in low or low.startswith("tab_"):
+        return None
+
+    if low.endswith("-xhigh"):
+        default_level = "xhigh"
+    elif low.endswith("-high"):
+        default_level = "high"
+    elif low.endswith("-medium"):
+        default_level = "medium"
+    elif low.endswith("-low"):
+        default_level = "low"
+    else:
+        default_level = "medium"
+
+    if "flash" in low or "2.5" in low:
+        levels = ["none", "low", "medium", "high"]
+    elif "neon" in low or "hydrogen" in low or low.endswith("-xhigh"):
+        levels = ["low", "medium", "high", "xhigh"]
+    else:
+        levels = ["low", "medium", "high"]
+
+    return {
+        "default_reasoning_level": default_level,
+        "supported_reasoning_levels": levels,
+        "display_name": display_name or key,
+    }
+
+
 def fetch_available_models(access_token: str, timeout: float = 12.0) -> List[str]:
     payload = fetch_available_models_payload(access_token, timeout=timeout)
     models_map = payload.get("models") or {}
@@ -784,24 +830,9 @@ def fetch_available_models(access_token: str, timeout: float = 12.0) -> List[str
         if has_display_names and not display_name:
             continue
         supported.append(mid)
-        if "gemini" in mid.lower() or "claude" in mid.lower():
-            levels = ["low", "medium", "high"]
-            if mid.endswith("-xhigh"):
-                levels = ["low", "medium", "high", "xhigh"]
-                default_level = "xhigh"
-            elif mid.endswith("-high"):
-                default_level = "high"
-            elif mid.endswith("-medium"):
-                default_level = "medium"
-            else:
-                default_level = "low"
-            if "flash" in mid.lower() or "2.5" in mid.lower():
-                levels = ["none", "low", "medium", "high"]
-            ANTIGRAVITY_MODEL_CATALOG_CACHE[mid] = {
-                "default_reasoning_level": default_level,
-                "supported_reasoning_levels": levels,
-                "display_name": display_name or mid,
-            }
+        meta = _infer_antigravity_model_metadata(mid, display_name=display_name or mid)
+        if meta:
+            ANTIGRAVITY_MODEL_CATALOG_CACHE[mid] = meta
     return _sort_models(supported)
 
 
@@ -810,7 +841,9 @@ def get_antigravity_model_metadata(slug: str) -> Optional[Dict[str, Any]]:
     if not key:
         return None
     cached = ANTIGRAVITY_MODEL_CATALOG_CACHE.get(key)
-    return dict(cached) if cached else None
+    if cached:
+        return dict(cached)
+    return _infer_antigravity_model_metadata(key)
 
 
 def get_account_usage(
@@ -1033,20 +1066,20 @@ def _build_thinking_config(
             return {"thinkingLevel": "THINKING_LEVEL_UNSPECIFIED", "includeThoughts": False}
         return {"thinkingBudget": 0, "includeThoughts": False}
 
-    if _model_encodes_thinking_level(model):
-        return {"includeThoughts": True, "thinkingBudget": 10001}
-
     cfg: Dict[str, Any] = {"includeThoughts": True}
-    if effort in {"low", "medium", "high"}:
-        if is_gemini3 and not is_claude:
+    if effort in _ANTIGRAVITY_THINKING_EFFORT_BUDGETS:
+        if is_gemini3 and not is_claude and effort in {"low", "medium", "high"}:
             cfg["thinkingLevel"] = effort.upper()
         else:
-            budget_map = {"low": 4096, "medium": 10001, "high": 24576}
-            cfg["thinkingBudget"] = budget_map[effort]
-    elif not is_claude and not is_gemini3:
-        cfg["thinkingBudget"] = 10001
-    else:
-        cfg["thinkingBudget"] = 10001
+            cfg["thinkingBudget"] = _ANTIGRAVITY_THINKING_EFFORT_BUDGETS[effort]
+        return cfg
+
+    # Models that encode -low/-medium/-high/-xhigh in their slug carry their own
+    # upstream thinkingLevel tier; keep thinking enabled without clamping budget.
+    if _model_encodes_thinking_level(model):
+        return cfg
+
+    cfg["thinkingBudget"] = 10001
     return cfg
 
 

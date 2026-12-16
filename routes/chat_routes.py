@@ -2332,20 +2332,11 @@ def setup_chat_routes(
             sess = session_manager.get_session(session)
         except KeyError:
             raise HTTPException(404, f"Session '{session}' not found")
-        session_mode = str(getattr(sess, "thinking_mode", "") or "off").lower()
-        if session_mode in {"on", "off"}:
-            thinking_mode = session_mode
-        from src.model_profiles import supports_user_thinking_toggle
-        if not supports_user_thinking_toggle(sess.model):
-            thinking_mode = "off"
-        reasoning_effort = None
-        req_effort = getattr(chat_request, "reasoning_effort", None)
-        if req_effort:
-            reasoning_effort = str(req_effort).strip().lower()
-        elif session_mode.startswith("effort:"):
-            reasoning_effort = session_mode[7:].strip()
-        from src.chatgpt_subscription import validate_reasoning_effort
-        reasoning_effort = validate_reasoning_effort(sess.model, reasoning_effort)
+        from src.model_profiles import resolve_session_thinking_mode
+        thinking_mode, reasoning_effort = resolve_session_thinking_mode(
+            sess,
+            explicit_reasoning_effort=getattr(chat_request, "reasoning_effort", None),
+        )
         owner = effective_user(request)
         _reconcile_selected_route_from_request(request, sess, session, {
             "selected_model": sess.model,
@@ -2861,21 +2852,12 @@ def setup_chat_routes(
             # but BEFORE loading. Prevents cross-user session hijack.
             _verify_session_owner(request, session)
             sess = session_manager.get_session(session)
-            session_mode = str(getattr(sess, "thinking_mode", "") or "off").lower()
-            # An explicit request-scoped mode (headless eval, API client, or
-            # UI override) wins over the persisted session default. The old
-            # unconditional assignment made `thinking_mode=off` impossible
-            # for an existing session and silently changed evaluation/model
-            # contracts.
-            if thinking_mode is None and session_mode in {"on", "off"}:
-                thinking_mode = session_mode
-            from src.model_profiles import supports_user_thinking_toggle
-            if not supports_user_thinking_toggle(sess.model):
-                thinking_mode = "off"
-            if reasoning_effort is None and session_mode.startswith("effort:"):
-                reasoning_effort = session_mode[7:].strip()
-            from src.chatgpt_subscription import validate_reasoning_effort
-            reasoning_effort = validate_reasoning_effort(sess.model, reasoning_effort)
+            from src.model_profiles import resolve_session_thinking_mode
+            thinking_mode, reasoning_effort = resolve_session_thinking_mode(
+                sess,
+                explicit_thinking_mode=thinking_mode,
+                explicit_reasoning_effort=reasoning_effort,
+            )
             if getattr(sess, "temperature_override", None) is not None:
                 temperature_override = float(sess.temperature_override)
             # A resumed session may omit workspace/cwd from the new request.
