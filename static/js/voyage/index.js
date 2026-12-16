@@ -10,6 +10,7 @@ import { initRailIndicator } from './railIndicator.js?v=1.1.0';
 import { initCommandPalette } from './commandPalette.js?v=1.1.0';
 import { initReplyEnhancer } from './replyEnhancer.js?v=1.1.0';
 import { initVoiceLoop } from './voiceLoop.js?v=1.1.0';
+import { initPolish } from './polish.js?v=1.1.3';
 
 const MODULES = [
   ['themeBridge', initThemeBridge],
@@ -17,6 +18,7 @@ const MODULES = [
   ['commandPalette', initCommandPalette],
   ['replyEnhancer', initReplyEnhancer],
   ['voiceLoop', initVoiceLoop],
+  ['polish', initPolish],
 ];
 
 function initAll() {

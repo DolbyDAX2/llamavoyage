@@ -1,6 +1,6 @@
 /* ============================================ */
 /* LlamaVoyage — LlamaTray Midnight theme       */
-/* v1.1.0                                       */
+/* v1.1.6                                       */
 /* ============================================ */
 /*
  * Voyage's signature palette: a deep, MAT night (obsidian) canvas with a
@@ -63,6 +63,58 @@
  *     3-level fold controls (.lv-fold-*, .msg-ai[data-lv-fold]) and the
  *     voice-loop toggle (.lv-voice-loop-*). All motion honours
  *     prefers-reduced-motion.
+ *
+ * v1.1.3 — ambient polish layer (DOM injection lives in
+ *   static/js/voyage/polish.js):
+ *   • .lv-aurora-backdrop — two slow-drifting blurred violet blobs
+ *     behind the chat canvas (hidden whenever an upstream bg-pattern
+ *     owns the background), z-index 0 with the real content stacked
+ *     cleanly above.
+ *   • .lv-welcome-watermark — the LlamaVoyage silhouette floating
+ *     calmly behind the welcome copy, plus a gradient welcome title,
+ *     a readable tip pill and a clearer Nobody button.
+ *   • Frosted centered meta pill, elevated glass composer with a
+ *     focus-within violet rim, violet-tinted user bubbles, recessed
+ *     code/thinking surfaces, a sidebar spine signal pulse, richer
+ *     active-session/section-header treatment and a pointer spotlight
+ *     (.lv-spot-active, fed by --lv-mx/--lv-my). Never styles bare
+ *     .modal; all motion honours prefers-reduced-motion.
+ *
+ * v1.1.4 — picker clarity & sidebar dock:
+ *   • The composer rises to z-index:20 (was z0, which sank it — and its
+ *     model/reasoning menus — behind #welcome-screen's z1). Floating
+ *     menus (.model-picker-menu / .reasoning-effort-menu / .dropdown-menu)
+ *     get an opaque 95%-panel frosted surface at z-index:320, a wider
+ *     card (310–400px) and a taller list (min(360px, 56dvh)).
+ *   • Model picker: each provider renders as a recessed card under an
+ *     unmistakable header bar (brand name + count badge pill); model rows
+ *     indent beneath with a hover wash + left bar; section labels become
+ *     subtle uppercase dividers.
+ *   • Sidebar docks flush to the viewport edge (squared outer corners, no
+ *     docked-side border), list rows tighten to a 5px rhythm with the
+ *     spine moved to left:9px / rail node to left:5px, #sidebar-new-chat-btn
+ *     becomes the primary action pill, and the sections gain hairline
+ *     dividers with muted labels.
+ *
+ * v1.1.5 — sidebar ergonomics:
+ *   • The default sidebar widens to 258px (plain rule — drag-resize still
+ *     wins) and the violet spine now starts BELOW the top action buttons
+ *     (top:96px, left:10px, rail node left:6px) so the line never cuts
+ *     through #sidebar-new-chat-btn / #sidebar-search-btn borders.
+ *   • The two top action buttons grow into larger, clearer primary
+ *   actions: roomier padding/type/radii, tinted panel fills, comfortable
+ *     icon sizing; the compact sub-item rhythm no longer swallows them.
+ *   • Section headers (Chats / Email / Tools) gain hairline dividers,
+ *     roomier rounded header rows and slightly larger labels; sub-items
+ *     keep a 6px rhythm with a 24px indent clear of the spine.
+ *
+ * v1.1.6 — spine retired, balanced rows:
+ *   • The bare vertical left spine (.sidebar-inner::before/::after, the
+ *     lv-spine-pulse sweep and the .lv-rail-indicator node) is gone: no
+ *     stray line or floating dot down the sidebar's left edge. Active
+ *     rows now carry a crisp 3px inset violet accent bar instead.
+ *   • Sidebar item padding rebalances to a symmetric 6px 12px rhythm
+ *     (no more 22–24px spine indent).
  */
 
 /* ══════════════════════════════════════════════ */
@@ -106,6 +158,7 @@ html:not([data-voyage-custom="preset"]):not([data-voyage-scheme="light"]) body {
   --lv-danger-soft: #e46e76;         /* destructive hover crimson */
   --lv-dot-grid: rgba(226, 228, 237, 0.05);
   --lv-ember: rgba(124, 92, 246, 0.10);
+  --lv-aurora-alpha: 0.08;             /* ambient blob opacity (dark) */
 }
 
 /* ══════════════════════════════════════════════ */
@@ -149,6 +202,7 @@ html[data-voyage-scheme="light"]:not([data-voyage-custom="preset"]) {
   --lv-danger-soft: #e46e76;
   --lv-dot-grid: rgba(29, 30, 38, 0.055);
   --lv-ember: rgba(98, 70, 234, 0.08);
+  --lv-aurora-alpha: 0.05;             /* ambient blob opacity (light) */
 }
 
 /* ══════════════════════════════════════════════ */
@@ -171,6 +225,7 @@ html[data-voyage-custom="preset"] {
   --lv-danger-soft: #e46e76;
   --lv-dot-grid: color-mix(in srgb, var(--fg) 5%, transparent);
   --lv-ember: color-mix(in srgb, var(--red) 9%, transparent);
+  --lv-aurora-alpha: 0.06;             /* ambient blob opacity (preset) */
 }
 
 /* ── Typography: soft, antialiased rendering ── */
@@ -260,85 +315,82 @@ select:focus {
 }
 
 /* ── Sidebar: velvet rail (pure CSS, upstream DOM untouched) ──
-   The violet spine + hover washes. Icons are NOT resized or reshaped —
-   they keep their upstream natural size and flexible alignment. All
-   washes derive from --red so presets keep their identity. */
+   Hover washes only (the violet spine was retired in v1.1.6). Icons are
+   NOT resized or reshaped — they keep their upstream natural size and
+   flexible alignment. All washes derive from --red so presets keep
+   their identity. */
 
 .sidebar {
-  width: 224px; /* plain rule: only the default moves, drag-resize wins */
+  width: 258px; /* plain rule: only the default moves, drag-resize wins */
 }
 
 .sidebar .sidebar-inner {
   position: relative;
 }
 
-/* The 2px violet spine. */
-.sidebar .sidebar-inner::before {
-  content: '';
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 11px;
-  width: 2px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--red) 20%, transparent);
-  pointer-events: none;
-}
-
-/* Airier text, soft rounded hover wash. */
+/* Balanced row rhythm (v1.1.6): the old 22px spine indent is gone, so
+   items use a symmetric 6px 12px padding. */
 .sidebar .list-item {
   border-radius: 8px;
   letter-spacing: 0.01em;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  margin: 1px 0;
   transition: background 0.18s ease, color 0.18s ease;
+}
+
+/* Upstream sets its own padding on these rows with ID-level selectors
+   (01-agent-chat.css: #tools-section .list-item); equal specificity here +
+   later cascade order keeps the tightened rhythm. The mobile media query's
+   !important touch targets still win on narrow screens. The two top action
+   buttons are deliberately NOT part of this compact rhythm (v1.1.5) — their
+   own ID rules keep them larger. */
+#tools-section .list-item {
+  padding: 6px 12px;
 }
 
 .sidebar .list-item:hover {
   background: color-mix(in srgb, var(--red) 8%, transparent);
 }
 
-/* Active tool views (upstream toggles .active, e.g. app.js tool sync). */
+/* Active tool views (upstream toggles .active, e.g. app.js tool sync):
+   a crisp 3px violet left accent bar + soft wash (v1.1.6 — with the
+   spine retired, the accent lives entirely in the row's box-shadow). */
 .sidebar .list-item.active {
   background: color-mix(in srgb, var(--red) 12%, transparent);
   color: var(--fg);
+  box-shadow: inset 3px 0 0 var(--red);
 }
 
-/* Current chat: gentle wash + a thin, non-glowing accent bar. */
+/* Current chat: a gentle violet gradient wash + a crisp 3px violet
+   left accent bar (v1.1.6). The wash fades out to the right so the
+   row reads as "current" without shouting. */
 #sessions-section .list-item.active-session {
-  background: color-mix(in srgb, var(--red) 10%, transparent) !important;
+  background: linear-gradient(90deg,
+              color-mix(in srgb, var(--red) 16%, transparent),
+              color-mix(in srgb, var(--red) 5%, transparent)) !important;
   border-radius: 8px;
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--red) 70%, transparent);
+  box-shadow: inset 3px 0 0 var(--red);
 }
 
-/* ── Tier 2: rail indicator ──
-   A 10px violet node riding the spine inside .sidebar-inner. JS moves it
-   with an inline transform; the spring transition + breathing ring are
-   pure CSS. Hidden whenever the rail collapses (mini/off). */
+/* Sidebar section headers (the .sidebar-section-header hook is reserved;
+   the shipped markup uses .section-header-flex .section-title inside
+   #sessions-section / #email-section / #tools-section — v1.1.4 covers all
+   three). Quieter, more structured, still legible. */
+.sidebar-section-header,
+.section-header-flex .section-title {
+  letter-spacing: 0.05em;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--fg) 78%, transparent);
+}
+
+/* ── Tier 2: rail indicator — RETIRED (v1.1.6) ──
+   The spine and its riding node are gone (no stray vertical line or
+   floating dot down the sidebar's left edge). The DOM node injected by
+   static/js/voyage/railIndicator.js is kept but fully hidden. */
 
 .sidebar .sidebar-inner .lv-rail-indicator {
-  position: absolute;
-  left: 7px;
-  top: 0;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--red);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent);
-  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 180ms ease;
-  pointer-events: none;
-  z-index: 2;
-  will-change: transform;
-  animation: lv-rail-breathe 2.8s ease-in-out infinite;
-}
-
-@keyframes lv-rail-breathe {
-  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 16%, transparent); }
-  50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 30%, transparent); }
-}
-
-html.ody-sidebar-mini .lv-rail-indicator,
-html.ody-sidebar-off .lv-rail-indicator {
-  opacity: 0;
-  animation: none;
+  display: none !important;
 }
 
 /* ── Brand: sidebar mark ──
@@ -360,13 +412,24 @@ html.ody-sidebar-off .lv-rail-indicator {
 
 #welcome-screen .welcome-name {
   color: var(--lv-brand-text) !important;
-  background: none !important;
-  -webkit-text-fill-color: var(--lv-brand-text) !important;
-  text-shadow: 0 0 18px color-mix(in srgb, var(--red) 15%, transparent) !important;
+  /* v1.1.3 gradient wordmark: lavender → ink → accent. Every stop derives
+     from a recipe token, so dark, light and preset recipes all render a
+     coherent gradient (preset: red → fg → red). The boat keeps its own
+     currentColor fill — background-clip only touches the text glyphs. */
+  background: linear-gradient(125deg,
+              var(--lv-brand-text) 0%,
+              var(--fg) 52%,
+              var(--red) 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
 }
 
 #welcome-screen .welcome-boat {
   color: var(--red) !important;
+  /* Subtle drop glow so the mark reads against the gradient title. */
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--red) 25%, transparent));
 }
 
 #welcome-screen .welcome-boat path[fill="currentColor"] {
@@ -733,11 +796,531 @@ html:not([data-voyage-custom="preset"]) svg[fill="#e06c75"] {
   display: none;
 }
 
+/* ══════════════════════════════════════════════ */
+/* v1.1.3 — Ambient polish layer                   */
+/* ══════════════════════════════════════════════ */
+
+/* ── Aurora backdrop ──
+   polish.js injects .lv-aurora-backdrop as the first child of
+   #chat-container: two soft blurred violet blobs drifting behind the
+   chat canvas. Sits at z-index 0; the real content (.chat-top-bar z2,
+   #welcome-screen z1, .chat-history / .chat-input-bar positioned at
+   z0) paints cleanly above it. Pointer-transparent by contract. */
+
+.lv-aurora-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.lv-aurora-backdrop span {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(72px);
+  opacity: var(--lv-aurora-alpha, 0.08);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.lv-aurora-backdrop span:nth-child(1) {
+  width: 48%;
+  aspect-ratio: 1 / 1;
+  left: -10%;
+  top: -14%;
+  background: radial-gradient(circle at 35% 35%,
+              color-mix(in srgb, var(--red) 70%, transparent), transparent 70%);
+  animation: lv-aurora-drift-a 28s ease-in-out infinite alternate;
+}
+
+.lv-aurora-backdrop span:nth-child(2) {
+  width: 42%;
+  aspect-ratio: 1 / 1;
+  right: -8%;
+  bottom: -12%;
+  background: radial-gradient(circle at 65% 60%,
+              color-mix(in srgb, var(--red) 42%, var(--fg) 8%), transparent 72%);
+  animation: lv-aurora-drift-b 34s ease-in-out infinite alternate;
+}
+
+/* Drift uses transform only — no layout, no paint invalidation beyond
+   the compositor. alternate + long durations keep it ambient. */
+@keyframes lv-aurora-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(7%, 5%, 0) scale(1.08); }
+  to   { transform: translate3d(-4%, 8%, 0) scale(0.95); }
+}
+
+@keyframes lv-aurora-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(-6%, -7%, 0) scale(1.06); }
+  to   { transform: translate3d(5%, -3%, 0) scale(0.94); }
+}
+
+/* An upstream canvas pattern owns the background — no aurora on top.
+   (bg-pattern-* classes always land on <body>, in every recipe.) */
+body[class*="bg-pattern"] .lv-aurora-backdrop {
+  display: none;
+}
+
+/* Keep the real content cleanly above the z-index:0 aurora. .chat-top-bar
+   already carries z-index:2 upstream; #welcome-screen is absolute (its
+   transform makes it a stacking context) and gets z1 so it stays above
+   the history/composer like upstream; history and composer become
+   positioned at z0 — same stacking level as the aurora, later in tree
+   order, so they paint above it without disturbing dropdown order. */
+#welcome-screen {
+  z-index: 1;
+}
+
+.chat-history {
+  position: relative;
+  z-index: 0;
+}
+
+/* ── Welcome watermark ──
+   polish.js injects .lv-welcome-watermark as the first child of
+   #welcome-screen: the LlamaVoyage silhouette, centered softly behind
+   the welcome copy. z-index:-1 keeps it behind the text inside
+   #welcome-screen's stacking context; pointer-events none everywhere. */
+
+.lv-welcome-watermark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240px;
+  height: 240px;
+  transform: translate(-50%, -50%);
+  opacity: 0.045;
+  color: var(--red);
+  pointer-events: none;
+  z-index: -1;
+  animation: lv-welcome-float 14s ease-in-out infinite;
+}
+
+.lv-welcome-watermark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Calm vertical float — the keyframes carry the centering translate so
+   the resting position never jumps. */
+@keyframes lv-welcome-float {
+  0%, 100% { transform: translate(-50%, -50%); }
+  50%      { transform: translate(-50%, calc(-50% - 12px)); }
+}
+
+/* ── Welcome screen clarity ── */
+
+#welcome-screen .welcome-sub {
+  opacity: 0.82 !important;
+}
+
+#welcome-screen .welcome-tip {
+  opacity: 0.78 !important;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+
+.incognito-btn {
+  opacity: 0.75 !important;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+
+.incognito-btn:hover {
+  opacity: 0.95 !important;
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+
+.incognito-btn.active {
+  opacity: 1 !important;
+  color: var(--lv-brand-text);
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+/* ── Top meta pill ──
+   When the session title is present, the meta row becomes a clean
+   centered frosted pill instead of a full-width strip. !important on the
+   layout props keeps the incognito / right-sidebar variants (which shift
+   left/right offsets) from fighting the centering; mobile keeps the
+   fit-content width and the ellipsis on #current-meta. */
+
+.chat-top-bar:has(#current-meta:not(:empty)) .chat-meta-overlay {
+  left: 50% !important;
+  right: auto !important;
+  transform: translate(-50%, calc(-50% - 2px)) !important;
+  width: fit-content !important;
+  max-width: calc(100% - 96px) !important;
+  padding: 6px 26px 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  border: 1px solid var(--lv-glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--bg) 45%, transparent);
+  color: color-mix(in srgb, var(--fg) 88%, transparent);
+}
+
+/* ── Elevated glass composer ──
+   Frosted surface + specular top highlight (the --lv-glass-shadow token
+   carries the inset highlight per recipe) and elevation. v1.1.4: the bar
+   sits at z-index:20 — above the aurora (z0), the chat history (z0) and
+   #welcome-screen (z1) — so the composer and the floating menus inside
+   it never sink behind the welcome screen (upstream already stacks the
+   welcome-active bar at z20 on mobile). plan-mode-active (higher
+   specificity) still wins over the resting glass. */
+
+.chat-input-bar {
+  position: relative;
+  z-index: 20;
+  background: var(--lv-glass-bg);
+  border: 1px solid var(--lv-glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--lv-glass-shadow);
+}
+
+/* Superset of the upstream `.chat-container .chat-input-bar` transition
+   (margin + max-width, the welcome-active slide) — matching specificity
+   so the glass transitions compose instead of being dropped. */
+.chat-container .chat-input-bar {
+  transition: border-color 0.18s ease, background 0.18s ease,
+              box-shadow 0.18s ease, margin 0.3s ease, max-width 0.3s ease;
+}
+
+.chat-input-bar:focus-within {
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent),
+    0 14px 36px rgba(0, 0, 0, 0.42),
+    0 0 22px color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+/* Crisp pill controls inside the composer. ID specificity beats the
+   upstream class rules without !important; sizes are left alone so the
+   bar layout never shifts. */
+#model-picker-btn,
+#reasoning-effort-btn {
+  border-radius: 999px;
+  border-color: var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 40%, transparent);
+}
+
+#model-picker-btn:hover,
+#reasoning-effort-btn:hover {
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+
+.mode-toggle {
+  border-color: var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 45%, transparent);
+  border-radius: 999px;
+}
+
+/* Send button: a whisper of lift + glow on hover (streaming/stop keeps
+   its crimson treatment untouched). !important matches the existing
+   .send-btn:hover shadow rule so the cascade stays honest. */
+.send-btn:not([data-mode="streaming"]):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 18px color-mix(in srgb, var(--red) 20%, transparent),
+    0 0 14px color-mix(in srgb, var(--red) 12%, transparent) !important;
+}
+
+/* ── Message readability & separation ── */
+
+/* User bubbles: violet-tinted obsidian fill derived from --panel, so
+   every recipe (dark/light/preset) tints its own surface. Queued user
+   messages keep their dashed accent treatment. */
+.msg-user:not(.msg-user-queued) {
+  background: color-mix(in srgb, var(--red) 11%, var(--panel)) !important;
+  border-color: color-mix(in srgb, var(--red) 24%, var(--border)) !important;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--red) 9%, transparent);
+}
+
+/* AI bubbles: more breathing room, a crisp footer hairline, and
+   action buttons that brighten on hover (delete keeps its crimson). */
+.msg-ai {
+  padding: 12px 16px;
+}
+
+.msg-ai .msg-footer {
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  padding-top: 7px;
+  margin-top: 8px;
+}
+
+.msg-action-btn:hover {
+  color: color-mix(in srgb, var(--fg) 88%, transparent) !important;
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+
+/* Code blocks & thinking/tool blocks: a darker recessed surface with a
+   left violet accent rail. !important on the pre background matches the
+   upstream `pre { background: ... !important }` rule and wins on
+   specificity (.msg-ai pre > pre). */
+.msg-ai pre {
+  background: color-mix(in srgb, var(--bg) 62%, var(--panel)) !important;
+  border-left: 2px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 8px;
+}
+
+.msg-ai details {
+  background: color-mix(in srgb, var(--bg) 40%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+/* ── Pointer spotlight ──
+   polish.js writes --lv-mx/--lv-my (px, element-relative) on the
+   closest matching surface and toggles .lv-spot-active. A background-
+   image radial layer only: it never hides text, never touches layout,
+   and never styles bare .modal (the selector list in polish.js excludes
+   it). !important so the sheen survives hover `background` shorthands
+   on .sidebar .list-item / .lv-choice-btn. */
+
+.lv-spot-active {
+  background-image: radial-gradient(circle 240px at var(--lv-mx, 50%) var(--lv-my, 50%),
+                    color-mix(in srgb, var(--red) 10%, transparent),
+                    transparent 72%) !important;
+}
+
 /* ── Login page: vertically centered glass card ── */
 
 body.login-page {
   align-items: center !important;
   padding-top: 0 !important;
+}
+
+/* ══════════════════════════════════════════════ */
+/* v1.1.4 — Picker clarity & sidebar dock         */
+/* ══════════════════════════════════════════════ */
+
+/* ── Floating menus: opaque frosted glass above everything ──
+   The composer now sits at z-index:20 (above #welcome-screen's z1), so
+   the menus that open inside it — and the standalone dropdowns — paint
+   above the welcome watermark instead of behind it. 95% panel + 18px
+   blur keeps the glass identity while guaranteeing the welcome screen
+   never bleeds through. !important so the menus outrank every upstream
+   surface rule (model-picker-menu z250, reasoning-effort-menu z1000, …). */
+
+.model-picker-menu,
+.reasoning-effort-menu,
+.dropdown-menu {
+  z-index: 320 !important;
+  background: color-mix(in srgb, var(--panel) 95%, var(--bg)) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+  border: 1px solid color-mix(in srgb, var(--red) 24%, var(--border)) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.58),
+              0 0 24px color-mix(in srgb, var(--red) 12%, transparent) !important;
+}
+
+/* A touch more room for the grouped provider cards (upstream: 260–360px;
+   equal specificity, later cascade order wins without !important). */
+.model-picker-menu {
+  min-width: 310px;
+  max-width: 400px;
+}
+
+.model-picker-list {
+  max-height: min(360px, 56dvh);
+}
+
+/* ── Provider vs model separation inside the picker ──
+   Each provider renders as a recessed card under an unmistakable header
+   bar; model rows indent beneath it with a crisp hover wash + left bar.
+   Selectors mirror upstream (.model-picker-list …) so equal specificity
+   + later cascade order wins without !important. */
+
+.model-picker-list .mp-provider-group {
+  margin: 6px 0 8px;
+  padding: 4px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.model-picker-list .mp-provider-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 3px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--red) 11%, var(--panel));
+  border-bottom: 1px solid color-mix(in srgb, var(--red) 18%, transparent);
+  font-weight: 600;
+  font-size: 0.78em;
+  letter-spacing: 0.02em;
+}
+
+.model-picker-list .mp-provider-name {
+  color: var(--lv-brand-text);
+  font-weight: 600;
+}
+
+/* Compact badge pill. Upstream's opacity:0.4 was tuned for a plain text
+   count; the pill carries its own background, so reset it to render the
+   badge as styled. */
+.model-picker-list .mp-provider-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  font-size: 0.74em;
+  color: color-mix(in srgb, var(--fg) 70%, transparent);
+  opacity: 1;
+}
+
+.model-picker-list .model-switch-item {
+  padding: 6px 10px 6px 14px;
+  border-radius: 7px;
+  margin: 1px 0;
+}
+
+.model-picker-list .model-switch-item:hover {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--red) 65%, transparent);
+}
+
+/* Subtle uppercase dividers between picker sections. */
+.model-picker-list .mp-section-label {
+  font-size: 0.68em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.65;
+  padding: 6px 8px 3px;
+}
+
+/* ── Sidebar: full-viewport dock ──
+   Flush to the viewport edge the sidebar is anchored to: squared outer
+   corners and no border on the docked side, so the panel fills the full
+   screen height cleanly. This later !important rule overrides the glass
+   rule's 14px radius / full border; the opposite (chat-facing) edge keeps
+   its hairline. */
+
+.sidebar {
+  border-radius: 0 14px 14px 0 !important;
+  border-left: none !important;
+}
+
+.sidebar.right-side {
+  border-radius: 14px 0 0 14px !important;
+  border-right: none !important;
+}
+
+/* ── Sidebar: larger, clearer main buttons (v1.1.5) ──
+   The shipped markup ids the buttons #sidebar-new-chat-btn / #sidebar-search-btn
+   (no bare #new-chat-btn exists). Upstream gives both margin:0 and a
+   compact rhythm at ID level, and its mobile block re-inflates them with
+   !important touch targets — min-height:48px survives there, so touch
+   stays comfortable while these !important declarations win everywhere. */
+
+#sidebar-new-chat-btn {
+  position: relative;
+  z-index: 3;
+  padding: 10px 14px !important;
+  font-size: 0.96rem !important;
+  font-weight: 600 !important;
+  border-radius: 10px !important;
+  margin: 4px 0 6px !important;
+  background: color-mix(in srgb, var(--red) 16%, var(--panel)) !important;
+  border: 1px solid color-mix(in srgb, var(--red) 34%, transparent) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+#sidebar-new-chat-btn:hover {
+  background: color-mix(in srgb, var(--red) 22%, var(--panel)) !important;
+}
+
+#sidebar-search-btn {
+  position: relative;
+  z-index: 3;
+  padding: 8px 12px !important;
+  font-size: 0.92rem !important;
+  font-weight: 500 !important;
+  border-radius: 9px !important;
+  margin: 0 0 8px !important;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+#sidebar-search-btn:hover {
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border-color: color-mix(in srgb, var(--border) 90%, transparent);
+}
+
+/* Comfortable desktop icon sizing for the main buttons. Deliberately NOT
+   !important: the upstream mobile block re-declares .sidebar-action-icon
+   at 16px !important, so narrow screens keep their touch-tuned icons. */
+#sidebar-new-chat-btn svg,
+#sidebar-search-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* ── Sidebar: section hairlines + clearer headers (v1.1.5) ──
+   #sessions-section / #email-section / #tools-section are the shipped
+   section ids; the .sidebar-section-header / .sidebar-footer hooks are
+   reserved (not yet in the shipped markup) and future-proofed here,
+   mirroring the base layer's reserved-hook pattern. */
+
+#tools-section,
+#sessions-section,
+#email-section,
+.sidebar-section-header,
+.sidebar-footer {
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+#sessions-section,
+#email-section,
+#tools-section {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+/* Roomier, rounded header rows (Chats / Email / Tools). Upstream sizes
+   .section-header-flex at 8px (desktop) and 12px 10px + 48px height
+   (mobile !important); these ID-level selectors win on desktop and the
+   mobile height floor keeps header rows touch-sized. */
+#sessions-section > .section-header-flex,
+#email-section > .section-header-flex,
+#tools-section > .section-header-flex {
+  padding: 7px 10px !important;
+  border-radius: 8px;
+}
+
+#sessions-section .section-title,
+#email-section .section-title,
+#tools-section .section-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* Sub-items: a symmetric 6px 12px rhythm (v1.1.6 — the spine indent is
+   gone). The !important padding outranks upstream's ID-level row
+   padding; upstream's mobile min-height:48px touch floor is untouched. */
+#tools-section .list-item,
+#sessions-section .list-item {
+  padding: 6px 12px !important;
+  font-size: 0.87rem;
+  margin: 1px 0;
+  border-radius: 8px;
 }
 
 /* ── Responsive / compact narrow-window polish ── */
@@ -778,7 +1361,9 @@ html.ody-sidebar-mini .icon-rail > * {
 @media (prefers-reduced-motion: reduce) {
   .send-btn[data-mode="recording"],
   .lv-rail-indicator,
-  .lv-voice-loop-btn.active {
+  .lv-voice-loop-btn.active,
+  .lv-aurora-backdrop span,
+  .lv-welcome-watermark {
     animation: none !important;
   }
 
@@ -789,7 +1374,10 @@ html.ody-sidebar-mini .icon-rail > * {
   .lv-json-toggle,
   .lv-voice-loop-btn,
   .lv-palette-item,
-  .sidebar .list-item {
+  .sidebar .list-item,
+  .chat-input-bar,
+  .send-btn,
+  .incognito-btn {
     transition: none !important;
   }
 }
