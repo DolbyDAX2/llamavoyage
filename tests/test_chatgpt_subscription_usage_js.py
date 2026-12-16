@@ -181,9 +181,16 @@ def test_admin_wires_per_account_usage_and_reconnect_by_exact_ids():
     load_block = _ADMIN[_ADMIN.index("async function loadEndpoints()"):_ADMIN.index("async function _refreshAfterEndpointChange")] if _ADMIN.index("async function loadEndpoints()") < _ADMIN.index("async function _refreshAfterEndpointChange") else _ADMIN[_ADMIN.index("async function loadEndpoints()"):]
     assert "isChatgptSubscriptionEndpoint(ep)" in load_block
     assert 'data-adm-chatgpt-usage-host="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}"' in load_block
-    assert "_loadChatgptUsage(host, host.dataset.admChatgptUsageHost, host.dataset.chatgptEndpointId)" in load_block
+    # Usage loading is provider-aware (ChatGPT + Antigravity) but still targets
+    # each card's own auth id and endpoint id read from its dataset.
+    assert "_loadChatgptUsage(host, authId, epId, { providerKey: subProvider })" in load_block
+    assert "const authId = host.dataset.admChatgptUsageHost;" in load_block
+    assert "const epId = host.dataset.chatgptEndpointId;" in load_block
     usage_block = _ADMIN[_ADMIN.index("async function _loadChatgptUsage"):_ADMIN.index("function initEndpointForm()")]
-    assert "/api/chatgpt-subscription/accounts/' + encodeURIComponent(authId) + '/usage'" in usage_block
+    assert "apiBase + '/accounts/' + encodeURIComponent(authId) + '/usage'" in usage_block
+    # Both subscription providers resolve through Odysseus-local API bases.
+    assert "'/api/antigravity-subscription'" in usage_block
+    assert "'/api/chatgpt-subscription'" in usage_block
     assert "refresh ? '?refresh=1' : ''" in usage_block
     assert "refreshBtn.dataset.admChatgptUsageRefresh" in usage_block
     assert "reconnectBtn.dataset.admChatgptReconnect" in usage_block

@@ -1951,11 +1951,14 @@ def _recover_empty_session_model(sess, session_id: str, owner: str | None = None
     current_model = (getattr(sess, "model", "") or "").strip()
     endpoint_url = (getattr(sess, "endpoint_url", "") or "").strip()
     is_chatgpt_subscription = False
+    is_antigravity_subscription = False
     if current_model:
         try:
+            from src.antigravity_subscription import is_antigravity_subscription_base
             from src.chatgpt_subscription import is_chatgpt_subscription_base
             is_chatgpt_subscription = is_chatgpt_subscription_base(endpoint_url)
-            if not is_chatgpt_subscription:
+            is_antigravity_subscription = is_antigravity_subscription_base(endpoint_url)
+            if not (is_chatgpt_subscription or is_antigravity_subscription):
                 return False
         except Exception:
             return False
@@ -1986,12 +1989,16 @@ def _recover_empty_session_model(sess, session_id: str, owner: str | None = None
                         break
         if not ep:
             return False
-        if not is_chatgpt_subscription:
+        if not (is_chatgpt_subscription or is_antigravity_subscription):
             try:
+                from src.antigravity_subscription import is_antigravity_subscription_base
                 from src.chatgpt_subscription import is_chatgpt_subscription_base
-                is_chatgpt_subscription = is_chatgpt_subscription_base(getattr(ep, "base_url", "") or endpoint_url)
+                ep_base = getattr(ep, "base_url", "") or endpoint_url
+                is_chatgpt_subscription = is_chatgpt_subscription_base(ep_base)
+                is_antigravity_subscription = is_antigravity_subscription_base(ep_base)
             except Exception:
                 is_chatgpt_subscription = False
+                is_antigravity_subscription = False
         try:
             cached = json.loads(ep.cached_models) if isinstance(ep.cached_models, str) else (ep.cached_models or [])
         except Exception as e:
@@ -2004,17 +2011,20 @@ def _recover_empty_session_model(sess, session_id: str, owner: str | None = None
                 visible = _visible_models(cached, getattr(ep, "hidden_models", None))
             except Exception:
                 visible = cached
-        if not is_chatgpt_subscription:
+        if not (is_chatgpt_subscription or is_antigravity_subscription):
             from src.endpoint_resolver import _endpoint_enabled_models
             visible = _endpoint_enabled_models(ep)
         if current_model and current_model in {str(item).strip() for item in visible}:
             return False
-        if is_chatgpt_subscription:
+        if is_chatgpt_subscription or is_antigravity_subscription:
             live_models = []
             if getattr(ep, "provider_auth_id", None):
                 try:
-                    from src.chatgpt_subscription import fetch_available_models
                     from src.endpoint_resolver import resolve_endpoint_runtime
+                    if is_antigravity_subscription:
+                        from src.antigravity_subscription import fetch_available_models
+                    else:
+                        from src.chatgpt_subscription import fetch_available_models
                     _base, api_key = resolve_endpoint_runtime(ep, owner=owner)
                     if api_key:
                         live_models = fetch_available_models(api_key)

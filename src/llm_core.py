@@ -1210,6 +1210,9 @@ def _detect_provider(url: str) -> str:
     from src.chatgpt_subscription import is_chatgpt_subscription_base
     if is_chatgpt_subscription_base(url):
         return "chatgpt-subscription"
+    from src.antigravity_subscription import is_antigravity_subscription_base
+    if is_antigravity_subscription_base(url):
+        return "antigravity-subscription"
     from src.copilot import is_copilot_base
     if is_copilot_base(url):
         return "copilot"
@@ -1427,6 +1430,10 @@ def _provider_headers(provider: str, headers: Optional[Dict] = None) -> Dict[str
         from src.copilot import copilot_headers
         for k, v in copilot_headers(None).items():
             h.setdefault(k, v)
+    if provider == "antigravity-subscription":
+        from src.antigravity_subscription import antigravity_headers
+        for k, v in antigravity_headers(None).items():
+            h.setdefault(k, v)
     return h
 
 
@@ -1444,6 +1451,8 @@ def _provider_label(url: str) -> str:
     if _host_match(url, "groq.com"): return "Groq"
     from src.chatgpt_subscription import is_chatgpt_subscription_base
     if is_chatgpt_subscription_base(url): return "ChatGPT Subscription"
+    from src.antigravity_subscription import is_antigravity_subscription_base
+    if is_antigravity_subscription_base(url): return "Antigravity Subscription"
     from src.copilot import is_copilot_base
     if is_copilot_base(url): return "GitHub Copilot"
     if _host_match(url, "featherless.ai"): return "Featherless.ai"
@@ -1707,6 +1716,14 @@ def _format_chatgpt_subscription_error(status_code: int, text: str) -> str:
     if status_code == 429:
         return "ChatGPT Subscription quota or rate limit was reached. Retry after the upstream limit resets."
     return _format_upstream_error(status_code, text, "https://chatgpt.com/backend-api/codex")
+
+
+def _format_antigravity_subscription_error(status_code: int, text: str) -> str:
+    if status_code in (401, 403):
+        return "Google Antigravity credentials expired or were rejected. Reconnect your Google account."
+    if status_code == 429:
+        return "Google Antigravity quota or rate limit was reached. Retry after the upstream limit resets."
+    return _format_upstream_error(status_code, text, "https://daily-cloudcode-pa.googleapis.com/antigravity")
 
 
 def _format_upstream_error(status: int, body: bytes | str, url: str) -> str:
@@ -2803,10 +2820,10 @@ async def llm_call_async(
             return cached_response, (_get_cached_response_model(cache_key) or model)
         return cached_response
 
-    if provider == "chatgpt-subscription":
-        # ChatGPT/Codex requires streamed Responses requests even for callers
-        # that want a plain string (auto-title, memory extraction, etc.).
-        # Reuse stream_llm's validated Codex SSE path and collect deltas.
+    if provider in {"chatgpt-subscription", "antigravity-subscription"}:
+        # Both ChatGPT/Codex and Antigravity Cloud Code use streamed calls cleanly
+        # even for plain-string callers (auto-title, memory extraction, etc.).
+        # Reuse stream_llm's validated SSE path and collect deltas.
         parts: List[str] = []
         actual_model = model
         async for chunk in stream_llm(
@@ -3060,6 +3077,9 @@ def _stream_target_url(url: str) -> str:
         return _normalize_ollama_url(url)
     if provider == "chatgpt-subscription":
         return _normalize_chatgpt_subscription_url(url)
+    if provider == "antigravity-subscription":
+        from src.antigravity_subscription import ANTIGRAVITY_CLOUDCODE_BASE
+        return f"{ANTIGRAVITY_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse"
     return _normalize_openai_chat_url(url)
 
 
@@ -3146,6 +3166,36 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         h = _provider_headers(provider, headers)
         payload = _build_chatgpt_responses_payload(
             model, messages_copy, temperature, max_tokens, stream=True,
+            reasoning_effort=reasoning_effort,
+        )
+    elif provider == "antigravity-subscription":
+        from src.antigravity_subscription import (
+            ANTIGRAVITY_CLOUDCODE_BASE,
+            ANTIGRAVITY_PROJECT_HEADER,
+            build_antigravity_payload,
+            cached_project_id_for_token,
+            discover_project_id,
+        )
+        target_url = f"{ANTIGRAVITY_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse"
+        h = _provider_headers(provider, headers)
+        project_id = str(h.pop(ANTIGRAVITY_PROJECT_HEADER, "") or "").strip()
+        auth_header = str(h.get("Authorization") or "")
+        bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        if not project_id and bearer:
+            project_id = cached_project_id_for_token(bearer)
+            if not project_id:
+                try:
+                    project_id = await asyncio.to_thread(discover_project_id, bearer)
+                except Exception:
+                    project_id = ""
+        payload = build_antigravity_payload(
+            model,
+            messages_copy,
+            project_id,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=None if tool_choice_none else tools,
+            thinking_mode=thinking_mode,
             reasoning_effort=reasoning_effort,
         )
     else:
@@ -3330,6 +3380,79 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         except Exception as e:
             logger.error("ChatGPT Subscription stream error: %s", type(e).__name__)
             yield f'event: error\ndata: {json.dumps({"error": "ChatGPT Subscription stream failed", "status": 502, "fallback_eligible": False})}\n\n'
+        return
+
+    # ── Google Antigravity Cloud Code streaming ──
+    if provider == "antigravity-subscription":
+        from src.antigravity_subscription import parse_antigravity_sse_event
+        _ag_tool_calls: List[Dict] = []
+        _ag_input_tokens = 0
+        _ag_output_tokens = 0
+        _ag_actual_model = ""
+        _ag_model_announced = False
+        try:
+            client = _get_http_client()
+            async with client.stream("POST", target_url, json=payload, headers=h, timeout=stream_timeout) as r:
+                _clear_host_dead(target_url)
+                if r.status_code != 200:
+                    raw = (await r.aread()).decode(errors="replace")
+                    friendly = _format_antigravity_subscription_error(r.status_code, _chatgpt_safe_error(raw, h))
+                    yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly})}\n\n'
+                    return
+                async for line in r.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if not raw or raw == "[DONE]":
+                        continue
+                    try:
+                        ev = parse_antigravity_sse_event(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    reported_model = _reported_model_name(ev.get("model"))
+                    if reported_model:
+                        _ag_actual_model = reported_model
+                        if not _ag_model_announced:
+                            model_event = _model_actual_event(model, reported_model)
+                            if model_event:
+                                _ag_model_announced = True
+                                yield model_event
+                    for thought in ev.get("thoughts") or []:
+                        if _normalize_thinking_mode(thinking_mode) != "off":
+                            yield _stream_delta_event(thought, thinking=True)
+                    for text in ev.get("texts") or []:
+                        yield _stream_delta_event(text)
+                    for tc in ev.get("tool_calls") or []:
+                        _ag_tool_calls.append(tc)
+                    if ev.get("input_tokens"):
+                        _ag_input_tokens = int(ev["input_tokens"])
+                    if ev.get("output_tokens"):
+                        _ag_output_tokens = int(ev["output_tokens"])
+                if _ag_tool_calls:
+                    yield f'data: {json.dumps({"type": "tool_calls", "calls": _ag_tool_calls})}\n\n'
+                if _ag_input_tokens or _ag_output_tokens:
+                    normalized_usage = _normalize_usage_counts(_ag_input_tokens, _ag_output_tokens)
+                    _annotate_usage_model(normalized_usage, model, _ag_actual_model)
+                    yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
+                yield "data: [DONE]\n\n"
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            _cooled = _mark_host_dead(target_url)
+            _tail = f" — host cooled for {DEAD_HOST_COOLDOWN:.0f}s" if _cooled else " — transient, will retry"
+            logger.warning("Antigravity Subscription stream connect failed: %s%s", type(e).__name__, _tail)
+            yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503})}\n\n'
+        except httpx.ReadTimeout:
+            yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
+        except httpx.PoolTimeout:
+            yield f'event: error\ndata: {json.dumps({"error": "Connection pool timeout", "status": 504})}\n\n'
+        except httpx.WriteTimeout:
+            yield f'event: error\ndata: {json.dumps({"error": "Upstream timeout", "status": 504, "fallback_eligible": False})}\n\n'
+        except httpx.ProtocolError:
+            yield f'event: error\ndata: {json.dumps({"error": "Upstream protocol error", "status": 502, "fallback_eligible": False})}\n\n'
+        except httpx.NetworkError:
+            yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502, "fallback_eligible": False})}\n\n'
+        except Exception as e:
+            logger.error("Antigravity Subscription stream error: %s", type(e).__name__)
+            yield f'event: error\ndata: {json.dumps({"error": "Google Antigravity stream failed", "status": 502, "fallback_eligible": False})}\n\n'
         return
 
     # ── Native Ollama streaming ──

@@ -17,6 +17,15 @@ export const PROVIDER_DEVICE_FLOWS = {
       return start?.verification_uri || '';
     },
   },
+  'antigravity-subscription': {
+    label: 'Google Antigravity',
+    startUrl: '/api/antigravity-subscription/device/start',
+    pollUrl: '/api/antigravity-subscription/device/poll',
+    completeUrl: '/api/antigravity-subscription/device/complete',
+    authUrl(start) {
+      return start?.verification_uri || '';
+    },
+  },
 };
 
 function _formData() {

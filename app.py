@@ -886,6 +886,10 @@ app.include_router(setup_copilot_routes())
 from routes.chatgpt_subscription_routes import setup_chatgpt_subscription_routes
 app.include_router(setup_chatgpt_subscription_routes())
 
+# Google Antigravity Subscription OAuth login
+from routes.antigravity_subscription_routes import setup_antigravity_subscription_routes
+app.include_router(setup_antigravity_subscription_routes())
+
 # TTS
 from routes.tts_routes import setup_tts_routes
 app.include_router(setup_tts_routes(tts_service))

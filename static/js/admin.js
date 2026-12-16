@@ -9,6 +9,7 @@ import { PROVIDER_DEVICE_FLOWS, formatDeviceFlowError, runProviderDeviceFlow } f
 import {
   accountTitle as chatgptAccountTitle,
   buildUsageViewModel as buildChatgptUsageViewModel,
+  isAntigravitySubscriptionEndpoint,
   isChatgptSubscriptionEndpoint,
   renderUsageCardHtml as renderChatgptUsageCardHtml,
 } from './chatgptSubscriptionUsage.js';
@@ -1059,9 +1060,11 @@ async function loadEndpoints() {
       // empty, but we still need to render the expand panel so the user can
       // un-hide them. Gate on the total instead.
       const isChatgptAccount = isChatgptSubscriptionEndpoint(ep);
+      const isAntigravityAccount = isAntigravitySubscriptionEndpoint(ep);
+      const isSubscriptionAccount = isChatgptAccount || isAntigravityAccount;
       const isFeatherless = isFeatherlessEndpoint(ep);
       const hasModels = ep.online && (totalCount > 0 || isFeatherless);
-      const countText = (isChatgptAccount || isFeatherless)
+      const countText = (isSubscriptionAccount || isFeatherless)
         ? `${visibleCount} models enabled`
         : `${visibleCount}/${totalCount} models enabled`;
       const statusBadge = ep.status === 'empty'
@@ -1072,8 +1075,8 @@ async function loadEndpoints() {
       const justAddedClass = (_recentlyAddedEpId && String(ep.id) === _recentlyAddedEpId) ? ' adm-ep-just-added' : '';
       const category = ep.category || (_isLocalEndpoint(ep.base_url) ? 'local' : 'api');
       const kindLabel = ep.endpoint_kind && ep.endpoint_kind !== 'auto' ? ep.endpoint_kind.toUpperCase() : '';
-      const isUsageExpanded = isChatgptAccount && _isChatgptUsageExpanded(ep.id, ep.provider_auth_id);
-      const epTitle = isChatgptAccount
+      const isUsageExpanded = isSubscriptionAccount && _isChatgptUsageExpanded(ep.id, ep.provider_auth_id);
+      const epTitle = isSubscriptionAccount
         ? chatgptAccountTitle(ep)
         : (isFeatherless && (!ep.name || ep.name === 'api.featherless.ai') ? 'Featherless.ai' : ep.name);
       return `
@@ -1086,7 +1089,7 @@ async function loadEndpoints() {
               </label>` : ''}
               <span class="adm-ep-row-logo" style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0;opacity:0.9;">${providerLogoFromUrl(ep.base_url) || ''}</span>
               <span class="admin-user-name adm-ep-name" title="${esc(epTitle)}">${esc(epTitle)}</span>
-              ${_endpointSelectMode || (isChatgptAccount && ep.account_label) ? '' : `<button type="button" class="adm-ep-rename-btn" data-adm-rename-ep="${esc(ep.id)}" data-adm-ep-title="${esc(epTitle)}" title="Rename" aria-label="Rename endpoint"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>`}
+              ${_endpointSelectMode || (isSubscriptionAccount && ep.account_label) ? '' : `<button type="button" class="adm-ep-rename-btn" data-adm-rename-ep="${esc(ep.id)}" data-adm-ep-title="${esc(epTitle)}" title="Rename" aria-label="Rename endpoint"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>`}
               ${ep.model_type === 'image' ? '<span class="admin-badge" style="background:color-mix(in srgb, var(--accent) 20%, transparent);color:var(--accent);">Image</span>' : ''}
               ${kindLabel ? `<span class="admin-badge">${esc(kindLabel)}</span>` : ''}
               ${statusBadge}
@@ -1101,14 +1104,14 @@ async function loadEndpoints() {
                 ${hasModels ? '<svg class="admin-user-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.3;transition:transform 0.2s,opacity 0.2s;"><polyline points="6 9 12 15 18 9"/></svg>' : ''}`}
             </div>
           </div>
-          ${isChatgptAccount ? `
+          ${isSubscriptionAccount ? `
           <div class="adm-chatgpt-controls">
-            <button type="button" class="admin-btn-sm adm-chatgpt-usage-toggle" data-adm-chatgpt-usage-toggle="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}" aria-expanded="${isUsageExpanded ? 'true' : 'false'}" aria-controls="adm-chatgpt-usage-${esc(ep.id)}">
+            <button type="button" class="admin-btn-sm adm-chatgpt-usage-toggle" data-adm-chatgpt-usage-toggle="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}" data-sub-provider="${esc(ep.provider)}" aria-expanded="${isUsageExpanded ? 'true' : 'false'}" aria-controls="adm-chatgpt-usage-${esc(ep.id)}">
               Usage <span class="adm-chatgpt-usage-chevron" aria-hidden="true">${isUsageExpanded ? '▴' : '▾'}</span>
             </button>
-            <button type="button" class="admin-btn-sm" data-adm-chatgpt-reconnect="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}">Reconnect</button>
+            <button type="button" class="admin-btn-sm" data-adm-chatgpt-reconnect="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}" data-sub-provider="${esc(ep.provider)}">Reconnect</button>
           </div>
-          <div id="adm-chatgpt-usage-${esc(ep.id)}" class="adm-chatgpt-usage-host${isUsageExpanded ? '' : ' hidden'}" data-adm-chatgpt-usage-host="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}"${isUsageExpanded ? '' : ' style="display:none;"'}><div class="adm-chatgpt-usage adm-chatgpt-usage-loading"><div class="adm-chatgpt-usage-status">Loading usage...</div></div></div>` : ''}
+          <div id="adm-chatgpt-usage-${esc(ep.id)}" class="adm-chatgpt-usage-host${isUsageExpanded ? '' : ' hidden'}" data-adm-chatgpt-usage-host="${esc(ep.provider_auth_id)}" data-chatgpt-endpoint-id="${esc(ep.id)}" data-sub-provider="${esc(ep.provider)}"${isUsageExpanded ? '' : ' style="display:none;"'}><div class="adm-chatgpt-usage adm-chatgpt-usage-loading"><div class="adm-chatgpt-usage-status">Loading usage...</div></div></div>` : ''}
           ${endpointDetailHtml(ep, category)}
           ${hasModels ? `<div class="mcp-tools-panel hidden" data-adm-ep-models-panel="${ep.id}"></div>` : ''}
         </div>`;
@@ -1155,8 +1158,9 @@ async function loadEndpoints() {
       host.addEventListener('click', (e) => e.stopPropagation());
       const epId = host.dataset.chatgptEndpointId;
       const authId = host.dataset.admChatgptUsageHost;
+      const subProvider = host.dataset.subProvider || 'chatgpt-subscription';
       if (_isChatgptUsageExpanded(epId, authId)) {
-        _loadChatgptUsage(host, host.dataset.admChatgptUsageHost, host.dataset.chatgptEndpointId);
+        _loadChatgptUsage(host, authId, epId, { providerKey: subProvider });
       }
     });
     queryAll('[data-adm-chatgpt-usage-toggle]').forEach(toggleBtn => {
@@ -1164,6 +1168,7 @@ async function loadEndpoints() {
         e.stopPropagation();
         const epId = toggleBtn.dataset.chatgptEndpointId;
         const authId = toggleBtn.dataset.admChatgptUsageToggle;
+        const subProvider = toggleBtn.dataset.subProvider || 'chatgpt-subscription';
         const row = toggleBtn.closest('.admin-user-row');
         const host = row ? row.querySelector('[data-adm-chatgpt-usage-host]') : null;
         if (!host) return;
@@ -1176,7 +1181,7 @@ async function loadEndpoints() {
           if (chevron) chevron.textContent = '▴';
           _setChatgptUsageExpanded(epId, authId, true);
           if (!host.dataset.usageLoaded) {
-            _loadChatgptUsage(host, authId, epId);
+            _loadChatgptUsage(host, authId, epId, { providerKey: subProvider });
           }
         } else {
           host.classList.add('hidden');
@@ -1193,6 +1198,7 @@ async function loadEndpoints() {
         e.stopPropagation();
         const epId = reconnectBtn.dataset.chatgptEndpointId;
         const authId = reconnectBtn.dataset.admChatgptReconnect;
+        const subProvider = reconnectBtn.dataset.subProvider || 'chatgpt-subscription';
         const row = reconnectBtn.closest('.admin-user-row');
         const host = row ? row.querySelector('[data-adm-chatgpt-usage-host]') : null;
         if (host) {
@@ -1205,7 +1211,7 @@ async function loadEndpoints() {
             if (chevron) chevron.textContent = '▴';
           }
           _setChatgptUsageExpanded(epId, authId, true);
-          await _reconnectChatgptAccount(host, authId, epId);
+          await _reconnectChatgptAccount(host, authId, epId, subProvider);
         }
       });
     });
@@ -1636,6 +1642,59 @@ async function _saveEpModelState(epId, panel) {
 function _renderDeviceAuthWaitPanel(status, providerKey, start, authUrl) {
   if (!status) return;
   status.className = '';
+  if (providerKey === 'antigravity-subscription') {
+    const note = start && start.local_listener_active
+      ? 'Sign in with Google. Local installs complete automatically; on a remote server, paste the localhost callback URL below:'
+      : 'Sign in with Google, then copy and paste the http://localhost:51121/oauth-callback?... URL from your browser address bar:';
+    status.innerHTML =
+      '<div class="adm-copilot-panel">' +
+        '<div class="adm-copilot-wait"><span class="admin-spinner"></span>' +
+          '<span>Waiting for Google Antigravity authorization...</span></div>' +
+        '<div style="font-size:11px;opacity:0.75;line-height:1.4;">' + esc(note) + '</div>' +
+        '<a class="admin-btn-add adm-copilot-auth" href="' + esc(authUrl || '') + '" target="_blank" rel="noopener">Sign in with Google ↗</a>' +
+        '<div class="adm-copilot-coderow" style="gap:6px;margin-top:4px;">' +
+          '<input type="text" class="settings-input adm-ag-callback-input" placeholder="Paste http://localhost:51121/oauth-callback?code=..." style="flex:1;min-width:0;height:28px;font-size:11px;">' +
+          '<button type="button" class="admin-btn-sm adm-ag-callback-submit">Complete</button>' +
+        '</div>' +
+        '<div class="adm-ag-callback-msg" style="font-size:11px;"></div>' +
+      '</div>';
+    const cbInput = status.querySelector('.adm-ag-callback-input');
+    const cbBtn = status.querySelector('.adm-ag-callback-submit');
+    const cbMsg = status.querySelector('.adm-ag-callback-msg');
+    const submitCallback = async () => {
+      const val = (cbInput && cbInput.value ? cbInput.value : '').trim();
+      if (!val || !start || !start.poll_id) return;
+      if (cbBtn) { cbBtn.disabled = true; cbBtn.textContent = 'Completing...'; }
+      if (cbMsg) { cbMsg.textContent = ''; cbMsg.className = 'adm-ag-callback-msg'; }
+      try {
+        const fd = new FormData();
+        fd.append('poll_id', start.poll_id);
+        fd.append('callback_url', val);
+        const res = await fetch('/api/antigravity-subscription/device/complete', {
+          method: 'POST',
+          body: fd,
+          credentials: 'same-origin',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || data.error || 'Failed to complete Google sign-in');
+        }
+        if (cbMsg) {
+          cbMsg.textContent = 'Authorized — finishing setup...';
+          cbMsg.className = 'adm-ag-callback-msg admin-success';
+        }
+      } catch (err) {
+        if (cbMsg) {
+          cbMsg.textContent = formatDeviceFlowError(err);
+          cbMsg.className = 'adm-ag-callback-msg admin-error';
+        }
+        if (cbBtn) { cbBtn.disabled = false; cbBtn.textContent = 'Complete'; }
+      }
+    };
+    if (cbBtn) cbBtn.addEventListener('click', submitCallback);
+    if (cbInput) cbInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitCallback(); } });
+    return;
+  }
   const authLabel = providerKey === 'copilot' ? 'Authorize on GitHub' : 'Authorize with OpenAI';
   const waitLabel = providerKey === 'copilot' ? 'Waiting for GitHub authorization...' : 'Waiting for ChatGPT authorization...';
   status.innerHTML =
@@ -1669,15 +1728,19 @@ function _renderDeviceAuthWaitPanel(status, providerKey, start, authUrl) {
   });
 }
 
-// ── ChatGPT Subscription per-account usage + reconnect ─────────────────────
-// Each ChatGPT account (ProviderAuthSession) is addressed by its stable
+// ── ChatGPT & Antigravity Subscription per-account usage + reconnect ────────
+// Each subscription account (ProviderAuthSession) is addressed by its stable
 // auth id; the endpoint id pins which row the action came from. Usage is
 // read-only telemetry: a failed read never disables the endpoint.
 const _chatgptReconnectInflight = new Set();
 
-async function _loadChatgptUsage(container, authId, epId, { refresh = false } = {}) {
+async function _loadChatgptUsage(container, authId, epId, { refresh = false, providerKey = '' } = {}) {
   if (!container || !authId) return;
-  const url = '/api/chatgpt-subscription/accounts/' + encodeURIComponent(authId) + '/usage' + (refresh ? '?refresh=1' : '');
+  const resolvedProvider = providerKey || container.dataset?.subProvider || 'chatgpt-subscription';
+  const apiBase = resolvedProvider === 'antigravity-subscription'
+    ? '/api/antigravity-subscription'
+    : '/api/chatgpt-subscription';
+  const url = apiBase + '/accounts/' + encodeURIComponent(authId) + '/usage' + (refresh ? '?refresh=1' : '');
   let payload = null;
   try {
     const res = await fetch(url, { credentials: 'same-origin' });
@@ -1696,40 +1759,44 @@ async function _loadChatgptUsage(container, authId, epId, { refresh = false } = 
   vm.authId = authId;
   if (!container.dataset) container.dataset = {};
   container.dataset.usageLoaded = '1';
+  container.dataset.subProvider = resolvedProvider;
   container.innerHTML = renderChatgptUsageCardHtml(vm, { esc, endpointId: epId, includeReconnect: false });
   const refreshBtn = container.querySelector('[data-adm-chatgpt-usage-refresh]');
   if (refreshBtn) refreshBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
     refreshBtn.disabled = true;
     refreshBtn.textContent = 'Refreshing...';
-    await _loadChatgptUsage(container, refreshBtn.dataset.admChatgptUsageRefresh, refreshBtn.dataset.chatgptEndpointId, { refresh: true });
+    await _loadChatgptUsage(container, refreshBtn.dataset.admChatgptUsageRefresh, refreshBtn.dataset.chatgptEndpointId, { refresh: true, providerKey: resolvedProvider });
   });
   const reconnectBtn = container.querySelector('[data-adm-chatgpt-reconnect]');
   if (reconnectBtn) reconnectBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    await _reconnectChatgptAccount(container, reconnectBtn.dataset.admChatgptReconnect, reconnectBtn.dataset.chatgptEndpointId);
+    await _reconnectChatgptAccount(container, reconnectBtn.dataset.admChatgptReconnect, reconnectBtn.dataset.chatgptEndpointId, resolvedProvider);
   });
 }
 
-async function _reconnectChatgptAccount(container, authId, epId) {
+async function _reconnectChatgptAccount(container, authId, epId, providerKey = 'chatgpt-subscription') {
   if (!container || !authId) return;
   if (_chatgptReconnectInflight.has(authId)) return;
   _chatgptReconnectInflight.add(authId);
+  const resolvedProvider = providerKey || container.dataset?.subProvider || 'chatgpt-subscription';
   const status = document.createElement('div');
   status.className = 'adm-chatgpt-reconnect-status';
   const actions = container.querySelector('.adm-chatgpt-usage-actions');
   if (actions) actions.replaceWith(status); else container.appendChild(status);
-  status.textContent = 'Starting ChatGPT sign-in...';
+  status.textContent = resolvedProvider === 'antigravity-subscription'
+    ? 'Starting Google Antigravity sign-in...'
+    : 'Starting ChatGPT sign-in...';
   try {
     // Reconnect targets exactly this auth session + endpoint. The backend
     // re-checks ownership on start and on every poll.
     const formData = new FormData();
     formData.append('reconnect_auth_id', authId);
     if (epId) formData.append('reconnect_endpoint_id', epId);
-    const result = await runProviderDeviceFlow('chatgpt-subscription', {
+    const result = await runProviderDeviceFlow(resolvedProvider, {
       openWindow: () => {},
       formData,
-      onStart: ({ start, authUrl }) => _renderDeviceAuthWaitPanel(status, 'chatgpt-subscription', start, authUrl),
+      onStart: ({ start, authUrl }) => _renderDeviceAuthWaitPanel(status, resolvedProvider, start, authUrl),
     });
     if (result.status === 'authorized') {
       status.className = 'admin-success';
@@ -1747,7 +1814,7 @@ async function _reconnectChatgptAccount(container, authId, epId) {
   } finally {
     _chatgptReconnectInflight.delete(authId);
     // Re-render the card so Refresh/Reconnect buttons come back.
-    setTimeout(() => { _loadChatgptUsage(container, authId, epId); }, 1200);
+    setTimeout(() => { _loadChatgptUsage(container, authId, epId, { providerKey: resolvedProvider }); }, 1200);
   }
 }
 
@@ -1788,14 +1855,16 @@ function initEndpointForm() {
     const status = el('adm-deviceAuthStatus');
     const msg = _endpointMsg('api');
     if (deviceAuthConfig) {
-      if (deviceAuthProvider === 'chatgpt-subscription') {
+      if (deviceAuthProvider === 'chatgpt-subscription' || deviceAuthProvider === 'antigravity-subscription') {
         // The URL box doubles as the optional account label so several
-        // ChatGPT subscriptions stay distinguishable ("ChatGPT · codex00").
+        // subscriptions stay distinguishable.
         if (!_chatgptLabelMode) urlInput.value = '';
-        urlInput.placeholder = 'Account label, e.g. codex00 (optional)';
+        urlInput.placeholder = deviceAuthProvider === 'antigravity-subscription'
+          ? 'Account label, e.g. personal (optional)'
+          : 'Account label, e.g. codex00 (optional)';
         urlInput.readOnly = false;
         urlInput.maxLength = 40;
-        urlInput.setAttribute('aria-label', 'ChatGPT account label (optional)');
+        urlInput.setAttribute('aria-label', 'Account label (optional)');
         _chatgptLabelMode = true;
       } else {
         _chatgptLabelMode = false;
@@ -2176,7 +2245,7 @@ function initEndpointForm() {
       // label travels: the backend creates fresh auth/endpoint rows and never
       // reuses another account's credentials.
       const formData = new FormData();
-      if (providerKey === 'chatgpt-subscription' && _chatgptLabelMode) {
+      if ((providerKey === 'chatgpt-subscription' || providerKey === 'antigravity-subscription') && _chatgptLabelMode) {
         const label = (urlInput.value || '').trim();
         if (label) formData.append('label', label);
       }

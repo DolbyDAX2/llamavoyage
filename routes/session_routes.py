@@ -672,8 +672,12 @@ def setup_session_routes(
         if not resolved_key and endpoint_api_key:
             resolved_key = endpoint_api_key
             resolved_base = endpoint_base_url
+        from src.antigravity_subscription import is_antigravity_subscription_base
         from src.chatgpt_subscription import is_chatgpt_subscription_base
-        if resolved_key and not is_chatgpt_subscription_base(endpoint_url):
+        if resolved_key and not (
+            is_chatgpt_subscription_base(endpoint_url)
+            or is_antigravity_subscription_base(endpoint_url)
+        ):
             from src.endpoint_resolver import build_headers
             session.headers = build_headers(resolved_key, resolved_base)
             _persist_session_headers(sid, session.headers)

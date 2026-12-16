@@ -964,14 +964,16 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
     """Ensure session has auth headers — resolve from endpoint DB if missing."""
     owner = owner or getattr(sess, "owner", None)
     try:
+        from src.antigravity_subscription import is_antigravity_subscription_base
         from src.chatgpt_subscription import is_chatgpt_subscription_base
-        is_chatgpt_subscription = is_chatgpt_subscription_base(getattr(sess, "endpoint_url", "") or "")
+        ep_url = getattr(sess, "endpoint_url", "") or ""
+        is_subscription_ep = is_chatgpt_subscription_base(ep_url) or is_antigravity_subscription_base(ep_url)
     except Exception:
-        is_chatgpt_subscription = False
+        is_subscription_ep = False
     has_auth = _has_auth_keys(sess.headers)
-    if has_auth and not is_chatgpt_subscription:
+    if has_auth and not is_subscription_ep:
         return
-    if is_chatgpt_subscription:
+    if is_subscription_ep:
         # Never reuse a stale bearer after deletion, disablement or failed refresh.
         sess.headers = {}
 
@@ -982,7 +984,7 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
             stored_q = db.query(DBSession).filter(DBSession.id == session_id)
             if owner:
                 stored_q = stored_q.filter(DBSession.owner == owner)
-            if is_chatgpt_subscription:
+            if is_subscription_ep:
                 stored = stored_q.first()
                 if stored is not None and _has_auth_keys(stored.headers):
                     stored_q.update({"headers": {}})
@@ -1013,7 +1015,7 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
                 # No usable key (e.g. ChatGPT Subscription needs re-auth).
                 return
             sess.headers = build_headers(api_key, base)
-            if is_chatgpt_subscription:
+            if is_subscription_ep:
                 # Request-local only; persistence was cleaned before resolution.
                 return
             update_q = db.query(DBSession).filter(DBSession.id == session_id)

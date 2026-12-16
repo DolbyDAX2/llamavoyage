@@ -193,9 +193,16 @@ def resolve_endpoint_runtime(ep, owner: Optional[str] = None) -> Tuple[str, Opti
     api_key = getattr(ep, "api_key", None)
     auth_id = getattr(ep, "provider_auth_id", None)
     if auth_id:
-        from src.chatgpt_subscription import resolve_runtime_credentials
+        from src.antigravity_subscription import (
+            is_antigravity_subscription_base,
+            resolve_runtime_credentials as resolve_antigravity_credentials,
+        )
+        from src.chatgpt_subscription import resolve_runtime_credentials as resolve_chatgpt_credentials
 
-        creds = resolve_runtime_credentials(auth_id, owner=owner)
+        if is_antigravity_subscription_base(base):
+            creds = resolve_antigravity_credentials(auth_id, owner=owner)
+        else:
+            creds = resolve_chatgpt_credentials(auth_id, owner=owner)
         base = _rewrite_docker_host_for_native_runtime(
             normalize_base(creds.get("base_url") or base)
         )
@@ -387,6 +394,9 @@ def build_chat_url(base: str) -> str:
         return _append_endpoint_path(_ollama_api_root(base), "/chat")
     if provider == "chatgpt-subscription":
         return _append_endpoint_path(base, "/responses")
+    if provider == "antigravity-subscription":
+        from src.antigravity_subscription import ANTIGRAVITY_CLOUDCODE_BASE
+        return f"{ANTIGRAVITY_CLOUDCODE_BASE}/v1internal:streamGenerateContent?alt=sse"
     if _pathless_host(base, "api.openai.com"):
         base = _append_endpoint_path(base, "/v1")
     return _append_endpoint_path(base, "/chat/completions")
@@ -410,6 +420,8 @@ def build_models_url(base: str) -> Optional[str]:
     if provider == "ollama":
         return _append_endpoint_path(_ollama_api_root(base), "/tags")
     if provider == "chatgpt-subscription":
+        return None
+    if provider == "antigravity-subscription":
         return None
     # Generic OpenAI-compatible fallback: local model servers with no explicit
     # path conventionally expose `/v1/models` (LM Studio, llama.cpp, vLLM).
@@ -439,6 +451,9 @@ def build_headers(api_key: Optional[str], base: str) -> Dict[str, str]:
     if provider == "chatgpt-subscription":
         from src.chatgpt_subscription import chatgpt_headers
         return chatgpt_headers(api_key)
+    if provider == "antigravity-subscription":
+        from src.antigravity_subscription import antigravity_headers
+        return antigravity_headers(api_key)
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     if provider == "openrouter":

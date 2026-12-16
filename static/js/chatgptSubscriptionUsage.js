@@ -224,9 +224,17 @@ export function isChatgptSubscriptionEndpoint(ep) {
   return !!(ep && ep.provider === 'chatgpt-subscription' && ep.provider_auth_id);
 }
 
-/** Owner-visible account title, e.g. "ChatGPT · codex00". */
+/** True when an endpoint row from /api/model-endpoints is an Antigravity account. */
+export function isAntigravitySubscriptionEndpoint(ep) {
+  return !!(ep && ep.provider === 'antigravity-subscription' && ep.provider_auth_id);
+}
+
+/** Owner-visible account title, e.g. "ChatGPT · codex00" or "Antigravity · work". */
 export function accountTitle(ep) {
   if (!ep) return '';
+  if (isAntigravitySubscriptionEndpoint(ep)) {
+    return ep.account_label ? `Antigravity · ${ep.account_label}` : (ep.name || 'Antigravity Subscription');
+  }
   if (ep.account_label) return `ChatGPT · ${ep.account_label}`;
   return ep.name || 'ChatGPT Subscription';
 }
@@ -239,5 +247,6 @@ export default {
   formatPercent,
   planDisplayName,
   isChatgptSubscriptionEndpoint,
+  isAntigravitySubscriptionEndpoint,
   accountTitle,
 };

@@ -739,6 +739,11 @@ def _delete_orphaned_provider_auth(db, auth_id: Optional[str], exclude_ep_id: Op
         USAGE_CACHE.invalidate(auth_id)
     except Exception:
         pass
+    try:
+        from src.antigravity_subscription import USAGE_CACHE as ANTIGRAVITY_USAGE_CACHE
+        ANTIGRAVITY_USAGE_CACHE.invalidate(auth_id)
+    except Exception:
+        pass
     return True
 
 
@@ -772,7 +777,7 @@ def _safe_build_headers(api_key: Optional[str], base_url: str) -> dict:
 
 
 def _is_discovery_only_provider(provider: str) -> bool:
-    return provider == "chatgpt-subscription"
+    return provider in {"chatgpt-subscription", "antigravity-subscription"}
 
 
 def _resolve_probe_key(ep) -> Optional[str]:
@@ -1081,6 +1086,11 @@ def _probe_endpoint(base_url: str, api_key: str = None, timeout: int = 5) -> Lis
     provider = _safe_detect_provider(base)
     if provider == "chatgpt-subscription":
         from src.chatgpt_subscription import fetch_available_models
+        if api_key:
+            return fetch_available_models(api_key, timeout=timeout)
+        return []
+    if provider == "antigravity-subscription":
+        from src.antigravity_subscription import fetch_available_models
         if api_key:
             return fetch_available_models(api_key, timeout=timeout)
         return []
@@ -1581,8 +1591,10 @@ def _picker_models_for_endpoint(ep, base_url: str, kind: str):
 
 
 def _chatgpt_endpoint_visible(ep: Any, request: Request) -> bool:
+    from src.antigravity_subscription import is_antigravity_subscription_base
     from src.chatgpt_subscription import is_chatgpt_subscription_base
-    if not is_chatgpt_subscription_base(getattr(ep, "base_url", "") or ""):
+    base = getattr(ep, "base_url", "") or ""
+    if not (is_chatgpt_subscription_base(base) or is_antigravity_subscription_base(base)):
         return True
     try:
         user = effective_user(request)
@@ -1600,10 +1612,17 @@ def _provider_account_metadata(ep: Any) -> Dict[str, Any]:
     provider = None
     account_label = None
     try:
+        from src.antigravity_subscription import (
+            account_label_from_name as ag_label_from_name,
+            is_antigravity_subscription_base,
+        )
         from src.chatgpt_subscription import account_label_from_name, is_chatgpt_subscription_base
         if is_chatgpt_subscription_base(base):
             provider = "chatgpt-subscription"
             account_label = account_label_from_name(getattr(ep, "name", None)) or None
+        elif is_antigravity_subscription_base(base):
+            provider = "antigravity-subscription"
+            account_label = ag_label_from_name(getattr(ep, "name", None)) or None
     except Exception:
         provider = None
     return {"provider_auth_id": auth_id, "provider": provider, "account_label": account_label}
@@ -1833,8 +1852,10 @@ def setup_model_routes(model_discovery):
             db.close()
 
         for ep in endpoints:
+            from src.antigravity_subscription import is_antigravity_subscription_base
             from src.chatgpt_subscription import is_chatgpt_subscription_base
-            if is_chatgpt_subscription_base(ep.base_url or "") and (ep.owner or None) != (owner or None):
+            ep_base = ep.base_url or ""
+            if (is_chatgpt_subscription_base(ep_base) or is_antigravity_subscription_base(ep_base)) and (ep.owner or None) != (owner or None):
                 continue
             base = _normalize_base(ep.base_url)
             provider = _safe_detect_provider(base)
@@ -1864,9 +1885,14 @@ def setup_model_routes(model_discovery):
                     if m not in curated:
                         curated.append(m)
                 models_metadata = {}
+                from src.antigravity_subscription import get_antigravity_model_metadata
                 from src.chatgpt_subscription import get_chatgpt_model_metadata
                 for mid in list(curated) + list(extra):
-                    meta = get_chatgpt_model_metadata(mid)
+                    meta = (
+                        get_antigravity_model_metadata(mid)
+                        if provider == "antigravity-subscription"
+                        else get_chatgpt_model_metadata(mid)
+                    )
                     if meta:
                         models_metadata[mid] = meta
                 items.append({
