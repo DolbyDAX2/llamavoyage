@@ -1,6 +1,6 @@
 /* ============================================ */
 /* LlamaVoyage — LlamaTray Midnight theme       */
-/* v1.1.6                                       */
+/* v1.1.8                                       */
 /* ============================================ */
 /*
  * Voyage's signature palette: a deep, MAT night (obsidian) canvas with a
@@ -115,6 +115,24 @@
  *     rows now carry a crisp 3px inset violet accent bar instead.
  *   • Sidebar item padding rebalances to a symmetric 6px 12px rhythm
  *     (no more 22–24px spine indent).
+ *
+ * v1.1.7 — seamless composer + reasoning-effort pill:
+ *   • The composer textarea loses its inner box/glow: #message paints
+ *     transparent (no border, no box-shadow, no outline) so the glass
+ *     bar itself is the only composer surface — the global textarea:
+ *     focus halo no longer rings the typing area.
+ *   • The reasoning-effort control (relocated into .chat-input-right)
+ *     becomes a compact 30px glass pill: muted prefix, brand-tinted
+ *     current level, menu opening upward above the bar. On phones the
+ *     prefix hides so the pill stays compact.
+ *
+ * v1.1.8 — picker docked bottom-right, never hides:
+ *   • #model-picker-wrap now lives in .chat-input-right (the bottom row):
+ *     it joins the 30px pill rhythm, its menu keeps opening upward, and the
+ *     wrap is pinned visible and clickable while typing — init.js's
+ *     .picker-auto-hidden toggle can no longer fade it away. With the
+ *     picker gone from the top row, the textarea spans the full grid width,
+ *     and on phones the bottom row wraps neatly behind a tighter pill cap.
  */
 
 /* ══════════════════════════════════════════════ */
@@ -1323,6 +1341,160 @@ body.login-page {
   border-radius: 8px;
 }
 
+/* ══════════════════════════════════════════════ */
+/* v1.1.7 — Seamless composer & reasoning pill    */
+/* ══════════════════════════════════════════════ */
+
+/* ── Seamless composer textarea ──
+   The glass bar already carries the focus rim (:focus-within above); an
+   inner box or halo around #message just reads as a double border. The
+   global `textarea:focus` glow rule (base layer) would paint a violet
+   ring around the typing area; this class+ID selector outranks it even
+   with !important on both sides, so the textarea paints flush with the
+   bar at rest and on focus. */
+.chat-input-bar textarea#message,
+.chat-input-bar textarea#message:focus {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+/* ── Reasoning-effort pill inside .chat-input-right ──
+   The control lives in the composer bar now (relocated out of the Chat
+   Context popup), so it joins the compact pill rhythm of its neighbours:
+   30px tall, glass hairline, brand-tinted current level. The ID-level
+   selectors outrank the upstream .reasoning-effort-* class rules without
+   !important; the existing #reasoning-effort-btn:hover wash (v1.1.3
+   composer section) keeps the violet hover identity. */
+.reasoning-effort-home {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+
+#reasoning-effort-wrap {
+  position: relative;
+  align-items: center;
+}
+
+#reasoning-effort-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+  color: color-mix(in srgb, var(--fg) 84%, transparent);
+  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.reasoning-effort-prefix {
+  opacity: 0.65;
+}
+
+.reasoning-effort-current {
+  color: var(--lv-brand-text);
+  font-weight: 600;
+}
+
+/* The menu opens UPWARD: the composer bar sits at the viewport bottom,
+   so a downward menu would fall off-screen. bottom/top swap the upstream
+   anchor and right:0 keeps it flush with the pill; z-index 320 matches
+   the floating-menu tier (v1.1.4) so the welcome screen never bleeds
+   through. The frosted surface itself comes from the v1.1.4
+   .reasoning-effort-menu rule. */
+#reasoning-effort-menu {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  top: auto;
+  right: 0;
+  min-width: 170px;
+  padding: 5px;
+  z-index: 320 !important;
+}
+
+/* Menu options: clean rows with a check mark on the active tier. */
+.reasoning-effort-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 0.82rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.reasoning-effort-option:hover {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+
+.reasoning-effort-option.active {
+  color: var(--lv-brand-text);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+/* ══════════════════════════════════════════════ */
+/* v1.1.8 — Picker docked bottom-right, never hides */
+/* ══════════════════════════════════════════════ */
+
+/* ── Picker pinned to the composer's bottom-right ──
+   #model-picker-wrap now lives in .chat-input-right (the bottom row), so
+   the upstream .chat-input-top placement and auto-hide rules no longer
+   reach it. init.js still toggles .picker-auto-hidden once the input gets
+   long — the declarations below keep the picker visible, clickable and in
+   the flex flow while typing: it never fades, never collapses and never
+   leaves the bottom row. */
+.chat-input-right > .model-picker-wrap,
+.chat-input-right #model-picker-wrap.picker-auto-hidden {
+  display: inline-flex !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: none !important;
+  position: relative;
+  align-items: center;
+  z-index: 250;
+}
+
+/* The picker left the top grid row: the textarea spans the full width
+   instead of yielding its second column to the old picker slot. Equal
+   specificity to the upstream .chat-input-bar textarea#message rule,
+   later cascade order wins without !important. */
+.chat-input-top textarea#message {
+  grid-column: 1 / -1;
+}
+
+/* ── Picker pill: 30px rhythm, matching the reasoning-effort pill ──
+   Upstream ships a 21px bare label button; in the bottom row it joins the
+   compact pill family. The max-width cap keeps long model names
+   ellipsized instead of crowding the send button (the label span already
+   carries the overflow ellipsis upstream). */
+.chat-input-right #model-picker-btn {
+  height: 30px;
+  max-width: 210px;
+  padding: 0 10px;
+  border-radius: 999px;
+}
+
+/* The menu keeps opening UPWARD: the composer bar sits at the viewport
+   bottom, so a downward menu would fall off-screen. bottom/top swap the
+   anchor and right:0 keeps it flush with the pill; the frosted surface
+   itself comes from the v1.1.4 floating-menu rule. */
+.chat-input-right #model-picker-menu {
+  bottom: calc(100% + 12px);
+  right: 0;
+}
+
 /* ── Responsive / compact narrow-window polish ── */
 
 @media (max-width: 767px) {
@@ -1347,6 +1519,27 @@ body.login-page {
 
   .lv-choice-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* v1.1.7 — the reasoning pill stays compact on phones: the prefix is
+     the part that goes; the current level + chevron remain. */
+  .reasoning-effort-prefix {
+    display: none;
+  }
+
+  /* v1.1.8 — the bottom row wraps neatly when the picker pill, the
+     reasoning pill and the send button compete for width; right-aligned
+     so the wrapped line reads as an intentional second row. */
+  .chat-input-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  /* Tighter pill cap on phones so the model label never crowds the send
+     button (desktop keeps the roomier 210px cap). */
+  .chat-input-right #model-picker-btn {
+    max-width: 145px;
   }
 }
 

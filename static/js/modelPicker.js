@@ -86,6 +86,133 @@ let _autoSelectingDefault = false;
 let _defaultChatPickInFlight = false;
 let _defaultPendingSeq = 0;
 
+// ── Tier-variant families (v1.1.7) ──
+// Some providers ship one model family as separate tier-suffixed IDs
+// (e.g. gemini-4-hydrogen-low / -medium / -high / -xhigh, optionally with
+// a -tiered- infix). The picker collapses such families into a single clean
+// entry, and the reasoning-effort pill switches between the real tier IDs
+// once a family member is active.
+const _TIER_SUFFIX_RE = /^(.*?)(?:-tiered)?-(low|medium|high|xhigh)$/i;
+const _TIER_SUFFIX_STRIP_RE = /(-tiered)?-(low|medium|high|xhigh)$/i;
+// Representative preference when collapsing a family: the active model wins;
+// otherwise the safest default tier leads, xhigh last, first entry final.
+const _TIER_REP_ORDER = ['medium', 'high', 'low', 'xhigh'];
+const _TIER_MENU_ORDER = ['low', 'medium', 'high', 'xhigh'];
+const _TIER_LABELS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' };
+
+function _splitTierVariant(modelId) {
+  const id = String(modelId || '');
+  const m = _TIER_SUFFIX_RE.exec(id);
+  if (!m) return null;
+  return {
+    base: m[1],
+    tier: m[2].toLowerCase(),
+    isTiered: /-tiered-/i.test(id),
+  };
+}
+
+function _stripTierSuffix(name) {
+  return String(name || '').replace(_TIER_SUFFIX_STRIP_RE, '');
+}
+
+function _tierLabel(tier) {
+  return _TIER_LABELS[tier] || (tier ? tier.charAt(0).toUpperCase() + tier.slice(1) : 'Default');
+}
+
+function _endpointTierIds(endpoint) {
+  if (!endpoint) return [];
+  return (endpoint.models || []).concat(endpoint.models_extra || []);
+}
+
+/**
+ * Map tier -> model ID for every sibling of `modelId`'s family that the
+ * endpoint actually offers (models + models_extra). Non-`-tiered-` IDs win
+ * over `-tiered-` IDs for the same tier. Returns an empty Map when the
+ * model carries no tier suffix or fewer than 2 tiers exist — callers treat
+ * that as "not a tier-variant family".
+ */
+function _findSiblingTierVariants(modelId, selectedEndpoint) {
+  const empty = new Map();
+  const split = _splitTierVariant(modelId);
+  if (!split) return empty;
+  let endpoint = selectedEndpoint || null;
+  if (!endpoint) {
+    const items = window.modelsModule?.getCachedItems?.() || [];
+    endpoint = items.find(item => _endpointTierIds(item).includes(modelId)) || null;
+  }
+  if (!endpoint) return empty;
+  const siblings = new Map();
+  for (const mid of _endpointTierIds(endpoint)) {
+    const s = _splitTierVariant(mid);
+    if (!s || s.base !== split.base) continue;
+    const prev = siblings.get(s.tier);
+    if (prev === undefined) {
+      siblings.set(s.tier, mid);
+    } else if (!s.isTiered && _splitTierVariant(prev).isTiered) {
+      siblings.set(s.tier, mid); // canonical (non-tiered) ID replaces the infix one
+    }
+  }
+  if (siblings.size < 2) return empty;
+  return siblings;
+}
+
+/**
+ * Collapse tier-variant families inside one picker group: when >= 2 models
+ * share a `_splitTierVariant(m.mid).base`, they become a single entry with
+ * the clean base name (suffix stripped from display / mid). The entry
+ * prefers `activeModelId` when it belongs to the family, else
+ * medium → high → low → xhigh → first.
+ */
+function _collapseTierVariants(models, activeModelId) {
+  if (!Array.isArray(models) || models.length < 2) return models || [];
+  const families = new Map(); // base -> [model, ...]
+  models.forEach(m => {
+    const s = _splitTierVariant(m && m.mid);
+    if (!s) return;
+    if (!families.has(s.base)) families.set(s.base, []);
+    families.get(s.base).push(m);
+  });
+  const out = [];
+  const emitted = new Set();
+  models.forEach(m => {
+    const s = _splitTierVariant(m && m.mid);
+    if (!s) { out.push(m); return; }
+    if (emitted.has(s.base)) return;
+    const family = families.get(s.base);
+    if (!family || family.length < 2) { out.push(m); return; }
+    emitted.add(s.base);
+    let rep = activeModelId ? family.find(f => f && f.mid === activeModelId) : null;
+    if (!rep) {
+      for (const tier of _TIER_REP_ORDER) {
+        rep = family.find(f => f && _splitTierVariant(f.mid).tier === tier);
+        if (rep) break;
+      }
+    }
+    if (!rep) rep = family[0];
+    const cleanDisplay = _stripTierSuffix(rep.display || rep.mid);
+    out.push({
+      ...rep,
+      display: cleanDisplay || rep.display || rep.mid,
+    });
+  });
+  return out;
+}
+
+/** Currently selected model ID (session first, then pending chat). */
+function _currentActiveModelId() {
+  if (!_deps) return null;
+  try {
+    const sid = _deps.getCurrentSessionId && _deps.getCurrentSessionId();
+    if (sid) {
+      const s = (_deps.getSessions() || []).find(x => x.id === sid);
+      if (s && s.model) return s.model;
+    }
+    const p = _deps.getPendingChat && _deps.getPendingChat();
+    if (p && p.modelId) return p.modelId;
+  } catch (_) { /* deps not ready */ }
+  return null;
+}
+
 function _modelExists(modelId, url) {
   if (!modelId || !window.modelsModule || !window.modelsModule.getCachedItems) return false;
   const items = window.modelsModule.getCachedItems() || [];
@@ -554,6 +681,9 @@ function _initModelPickerDropdown() {
 
     function _renderGroup(provider, models, { isSearch = false } = {}) {
       if (!models || !models.length) return;
+      // v1.1.7: tier-variant families (browse AND search groups) collapse
+      // into one clean entry; the reasoning-effort pill switches tiers.
+      models = _collapseTierVariants(models, _currentActiveModelId());
       const isCollapsed = !isSearch && _collapsedProviders.has(provider);
       const header = document.createElement('div');
       header.className = 'mp-provider-header';
@@ -972,6 +1102,12 @@ export function updateModelPicker() {
     const endpoint = new URL(endpointUrl);
     addressLabel = addressLabel || [endpoint.host, endpoint.hostname, endpointUrl].includes(routeName);
   } catch (_) {}
+  // v1.1.7: tier-suffixed families render with the clean base name on the
+  // pill (e.g. "Antigravity · gemini-4-hydrogen"); the reasoning-effort
+  // control switches between the sibling tier models.
+  if (modelId && _findSiblingTierVariants(modelId, selectedEndpoint).size >= 2) {
+    displayName = _stripTierSuffix(displayName);
+  }
   const provider = addressLabel ? detectedProvider : routeName;
   if (modelId && provider) displayName = `${provider} · ${displayName}`;
   // Keep route details and the full model ID available without putting raw
@@ -1069,6 +1205,16 @@ async function _updateReasoningEffortUI(modelId, s, latestPending, selectedEndpo
     return;
   }
 
+  // v1.1.7: when the model belongs to a tier-variant family offering >= 2
+  // sibling tiers on the endpoint, the menu lists those tiers and picking
+  // one switches the session/pending model to the sibling ID that encodes
+  // it. Everything else keeps the models_metadata effort logic below.
+  const siblingsMap = _findSiblingTierVariants(modelId, selectedEndpoint);
+  if (siblingsMap.size >= 2) {
+    _updateTierVariantEffortUI(siblingsMap, modelId, s, latestPending, selectedEndpoint, wrap, btn, currentSpan, menu);
+    return;
+  }
+
   const metadata = _findModelMetadata(modelId, selectedEndpoint);
   const levels = metadata?.supported_reasoning_levels;
   if (!Array.isArray(levels) || levels.length === 0) {
@@ -1161,6 +1307,85 @@ async function _updateReasoningEffortUI(modelId, s, latestPending, selectedEndpo
         _pendingReasoningEffort = effortVal;
       }
       _updateReasoningEffortUI(modelId, s, latestPending, selectedEndpoint);
+    });
+
+    menu.appendChild(optBtn);
+  }
+}
+
+// ── Tier-variant effort menu (v1.1.7) ──
+// Rendered by _updateReasoningEffortUI when the active model belongs to a
+// family with >= 2 sibling tier IDs on the endpoint. The menu lists those
+// tiers; picking one switches the session/pending model to the sibling ID
+// that encodes the tier (the ID suffix IS the thinking level upstream).
+function _updateTierVariantEffortUI(siblingsMap, modelId, s, latestPending, selectedEndpoint, wrap, btn, currentSpan, menu) {
+  const activeSplit = _splitTierVariant(modelId);
+  const activeTier = activeSplit ? activeSplit.tier : null;
+
+  wrap.style.display = 'inline-flex';
+  btn.title = 'Reasoning effort';
+  currentSpan.textContent = _tierLabel(activeTier);
+
+  // Deterministic ladder order (low → medium → high → xhigh); anything
+  // outside the ladder follows in catalog order.
+  const tiers = _TIER_MENU_ORDER.filter(t => siblingsMap.has(t));
+  for (const t of siblingsMap.keys()) {
+    if (!tiers.includes(t)) tiers.push(t);
+  }
+
+  menu.innerHTML = '';
+  for (const tier of tiers) {
+    const targetMid = siblingsMap.get(tier);
+    const isActive = tier === activeTier;
+    const optBtn = document.createElement('button');
+    optBtn.type = 'button';
+    optBtn.className = 'reasoning-effort-option' + (isActive ? ' active' : '');
+    optBtn.setAttribute('role', 'option');
+    optBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    optBtn.title = targetMid;
+
+    const lbl = document.createElement('span');
+    lbl.textContent = _tierLabel(tier);
+    optBtn.appendChild(lbl);
+
+    if (isActive) {
+      const check = document.createElement('span');
+      check.textContent = '✓';
+      check.style.fontSize = '11px';
+      optBtn.appendChild(check);
+    }
+
+    optBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      menu.classList.add('hidden');
+      btn.setAttribute('aria-expanded', 'false');
+      if (isActive || !targetMid) return;
+      if (s && s.id) {
+        // Active session: switch the model, then pin the effort tier.
+        s.model = targetMid;
+        const fd = new FormData();
+        fd.append('model', targetMid);
+        if (s.endpoint_url) fd.append('endpoint_url', s.endpoint_url);
+        if (s.endpoint_id) fd.append('endpoint_id', s.endpoint_id);
+        try {
+          await fetch(`${API_BASE}/api/session/${encodeURIComponent(s.id)}`, { method: 'PATCH', body: fd });
+        } catch (_) { /* surfaced by the next picker refresh */ }
+        try {
+          await fetch(`${API_BASE}/api/session/${encodeURIComponent(s.id)}/generation-settings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ thinking_mode: `effort:${tier}`, reasoning_effort: tier }),
+          });
+        } catch (_) { /* best effort */ }
+      } else {
+        // No session yet — defer the tier pick on the pending chat.
+        const url = (latestPending && latestPending.url) || selectedEndpoint?.url || '';
+        const endpointId = (latestPending && latestPending.endpointId)
+          || selectedEndpoint?.endpoint_id || '';
+        _deps.setPendingChat({ url, modelId: targetMid, endpointId, source: 'manual' });
+      }
+      updateModelPicker();
     });
 
     menu.appendChild(optBtn);

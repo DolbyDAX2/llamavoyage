@@ -70,11 +70,12 @@ function buildLoopIcon() {
     return node;
   };
 
-  // Headset: band + two ear cups + a small loop arc underneath.
-  add('path', { d: 'M4 14.5V12a8 8 0 0 1 16 0v2.5' });
-  add('rect', { x: '2.6', y: '13', width: '4.4', height: '6.8', rx: '2.2' });
-  add('rect', { x: '17', y: '13', width: '4.4', height: '6.8', rx: '2.2' });
-  add('path', { d: 'M9.6 21.6a2.9 2.9 0 0 0 4.8 0' });
+  // Audio waveform bars (standard voice-mode mark).
+  add('line', { x1: '4', y1: '10', x2: '4', y2: '14' });
+  add('line', { x1: '8', y1: '6', x2: '8', y2: '18' });
+  add('line', { x1: '12', y1: '3', x2: '12', y2: '21' });
+  add('line', { x1: '16', y1: '7', x2: '16', y2: '17' });
+  add('line', { x1: '20', y1: '10', x2: '20', y2: '14' });
   return svg;
 }
 
@@ -90,12 +91,8 @@ function injectUi() {
     btn.appendChild(buildLoopIcon());
     btn.addEventListener('click', () => toggle());
 
-    const sendBtn = rightBar.querySelector('.send-btn');
-    if (sendBtn && sendBtn.parentNode === rightBar) {
-      rightBar.insertBefore(btn, sendBtn);
-    } else {
-      rightBar.appendChild(btn);
-    }
+    // Place Voice Loop to the right of the dictation/send button.
+    rightBar.appendChild(btn);
   }
 
   const topBar = document.querySelector('.chat-input-top');

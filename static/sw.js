@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME when the precache list, precached assets or SW logic changes.
-const CACHE_NAME = 'llamavoyage-v1.1.8-precache';
+const CACHE_NAME = 'llamavoyage-v1.1.10-precache';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -62,7 +62,7 @@ const PRECACHE = [
   '/static/css/documents-gallery-editor.css?v=20261117settingssearch1',
   '/static/css/email-calendar-notes-tasks.css?v=20261117settingssearch1',
   '/static/css/cookbook-research-memory-settings.css?v=20261117settingssearch1',
-  '/static/custom-theme.css?v=1.1.6',
+  '/static/custom-theme.css?v=1.1.8',
   '/static/app.js?v=20261117settingssearch1',
   '/static/js/storage.js',
   '/static/js/appConfig.js',
@@ -331,12 +331,12 @@ const PRECACHE = [
   // Voyage Tier 2 enhancement modules (static/js/voyage/). The version query
   // on submodule imports in index.js keeps these URLs identical to the ones
   // the browser actually fetches, so the precache hits.
-  '/static/js/voyage/index.js?v=1.1.3',
+  '/static/js/voyage/index.js?v=1.1.7',
   '/static/js/voyage/themeBridge.js?v=1.1.2',
   '/static/js/voyage/railIndicator.js?v=1.1.0',
   '/static/js/voyage/commandPalette.js?v=1.1.0',
   '/static/js/voyage/replyEnhancer.js?v=1.1.0',
-  '/static/js/voyage/voiceLoop.js?v=1.1.0',
+  '/static/js/voyage/voiceLoop.js?v=1.1.7',
   '/static/js/voyage/polish.js?v=1.1.3',
   '/static/manifest.json',
   '/static/icons/icon-192.png',
