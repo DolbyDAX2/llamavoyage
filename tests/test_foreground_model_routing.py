@@ -16,6 +16,7 @@ import routes.chat_routes as chat_routes
 import routes.chat_helpers as chat_helpers
 import routes.prefs_routes as prefs_routes
 from src.request_models import ChatRequest
+from src.tool_capabilities import ToolGateDecision
 from src.tool_approvals import document_content_digest
 from src.foreground_model_routing import (
     FOREGROUND_AVAILABILITY_STATUSES,
@@ -33,6 +34,44 @@ def _collect(gen):
     return asyncio.run(_run())
 
 
+def test_visible_response_text_for_save_collapses_duplicate_done():
+    assert chat_routes._visible_response_text_for_save("\u2063Done.Done.") == "Done."
+    assert chat_routes._visible_response_text_for_save("Done. Done.") == "Done."
+    assert chat_routes._visible_response_text_for_save("Updated fact `abc123`.Done.") == "Updated fact `abc123`."
+    assert (
+        chat_routes._visible_response_text_for_save("Deleted the memory `abc123` about marker xyz.Done.")
+        == "Deleted the memory `abc123` about marker xyz."
+    )
+
+
+def test_agent_render_state_replaces_untagged_thinking_with_final_decision():
+    state = chat_routes._AgentRenderState()
+    event = state.consume({
+        "type": "final_response",
+        "content": "Thinking Process:\n\nAnalyze.\n\nFinal decision:\nClean answer.",
+    })
+    assert event["content"] == "Clean answer."
+    assert state.content == "Clean answer."
+    assert event["replacement_scope"] == "turn"
+
+
+@pytest.fixture(autouse=True)
+def _allow_tools_for_routing_fixtures(monkeypatch):
+    """Keep routing tests focused on candidate selection, not authorization.
+
+    Production approval behavior is covered by the tool-policy suites. These
+    tests use synthetic tool streams to inspect foreground fallback routing;
+    stopping those streams at the security gate makes the assertions about
+    later candidates meaningless.
+    """
+    monkeypatch.setattr(
+        agent_loop.ToolRunSecurityContext,
+        "decision_for",
+        lambda self, *args, **kwargs: ToolGateDecision(True),
+        raising=False,
+    )
+
+
 class _EmptyQuery:
     def filter(self, *args, **kwargs):
         return self
@@ -42,6 +81,9 @@ class _EmptyQuery:
 
     def first(self):
         return None
+
+    def all(self):
+        return []
 
 
 class _EmptyDb:
@@ -65,7 +107,18 @@ class _RouteRequest:
             "session": "session-1",
             "mode": mode,
             "compare_mode": "true",
+            "no_documents": "true",
+            "no_memory": "true",
         }
+        if mode == "agent":
+            self._form.update(
+                {
+                    "allow_web_search": "true",
+                    "allow_bash": "true",
+                }
+            )
+        else:
+            self._form["use_rag"] = "false"
 
     async def form(self):
         return self._form
@@ -96,16 +149,19 @@ def _chat_stream_endpoint(
     capture_completion=False,
     capture_context=False,
     endpoint_url="https://selected.example/v1",
+    session_model="selected-model",
+    session_history=(),
+    attachment_meta=(),
 ):
     def add_message(message):
         captured.setdefault("added_messages", []).append(message)
 
     session = SimpleNamespace(
         endpoint_url=endpoint_url,
-        model="selected-model",
+        model=session_model,
         headers={"Authorization": "Bearer selected"},
         name="test",
-        history=[],
+        history=list(session_history),
         add_message=add_message,
     )
     session_manager = SimpleNamespace(
@@ -120,7 +176,7 @@ def _chat_stream_endpoint(
             {"role": "assistant", "content": "old answer"},
             {"role": "user", "content": "hello"},
         ],
-        preprocessed=SimpleNamespace(attachment_meta=[]),
+        preprocessed=SimpleNamespace(attachment_meta=list(attachment_meta)),
         auto_opened_docs=[],
         rag_sources=[],
         web_sources=[],
@@ -157,6 +213,7 @@ def _chat_stream_endpoint(
         captured["agent"] = {
             "primary": (endpoint_url, model, kwargs.get("headers")),
             "fallbacks": kwargs.get("fallbacks"),
+            "thinking_mode": kwargs.get("thinking_mode"),
         }
         if kwargs.get("external_untrusted_context_seen"):
             captured["agent_external_untrusted_context_seen"] = True
@@ -260,7 +317,7 @@ async def test_chat_stream_route_keeps_selected_model_strict_with_legacy_data(mo
     if mode == "chat":
         assert captured == {"chat": [selected]}
     else:
-        assert captured == {"agent": {"primary": selected, "fallbacks": []}}
+        assert captured == {"agent": {"primary": selected, "fallbacks": [], "thinking_mode": "off"}}
 
 
 @pytest.mark.asyncio
@@ -515,7 +572,7 @@ async def test_chat_stream_route_uses_only_new_explicit_fallback_policy(monkeypa
     if mode == "chat":
         assert captured == {"chat": [selected, backup]}
     else:
-        assert captured == {"agent": {"primary": selected, "fallbacks": [backup]}}
+        assert captured == {"agent": {"primary": selected, "fallbacks": [backup], "thinking_mode": "off"}}
 
 
 @pytest.mark.asyncio
@@ -759,6 +816,93 @@ async def test_chat_stream_route_does_not_save_or_postprocess_terminal_agent_err
 
     assert error_chunk in chunks
     assert "saved" not in captured
+    assert "post_processed" not in captured
+
+
+def _note_scoped(monkeypatch):
+    # The chat was started from a note (sessions.note_scope_id is set).
+    from core.note_agent_scope import NoteEditScope
+
+    monkeypatch.setattr(
+        chat_routes,
+        "load_note_edit_scope",
+        lambda db, session_id, owner: NoteEditScope(session_id=str(session_id), note_id="note-1"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_note_chat_saves_only_the_failure_for_terminal_agent_error(monkeypatch):
+    # A run started from a note has nobody watching its stream: when the
+    # model fails before any output, the reopened chat still says why.
+    captured = {}
+    error_chunk = 'event: error\ndata: {"status": 401, "error": "invalid key"}\n\n'
+    endpoint = _chat_stream_endpoint(
+        monkeypatch, "agent", captured, agent_chunks=[error_chunk], capture_completion=True,
+    )
+    _note_scoped(monkeypatch)
+
+    response = await endpoint(_RouteRequest("agent"))
+    chunks = [chunk async for chunk in response.body_iterator]
+
+    assert error_chunk in chunks
+    assert "data: [DONE]\n\n" not in chunks
+    assert len(captured["saved"]) == 1
+    saved_args, _saved_kwargs = captured["saved"][0]
+    assert saved_args[3] == "[Agent stopped: Model request failed (HTTP 401)]"
+    assert "invalid key" not in str(saved_args)
+    assert saved_args[4]["failed"] is True
+    assert saved_args[4]["failure"] == {"status": 401, "message": "Model request failed (HTTP 401)"}
+    assert "post_processed" not in captured
+
+
+@pytest.mark.asyncio
+async def test_note_chat_saves_the_answer_the_loop_recovers_after_the_error(monkeypatch):
+    # The loop sends the provider error first, then the answer it recovered
+    # (src/agent_loop.py, the stream_error branch). That answer is what is
+    # saved, with the failure after it, once.
+    captured = {}
+    error_chunk = 'event: error\ndata: {"status": 504, "error": "Read timeout"}\n\n'
+    recovered = 'data: {"type": "final_response", "content": "Done. Created and verified `report.md`."}\n\n'
+    endpoint = _chat_stream_endpoint(
+        monkeypatch, "agent", captured, agent_chunks=[error_chunk, recovered, error_chunk], capture_completion=True,
+    )
+    _note_scoped(monkeypatch)
+
+    response = await endpoint(_RouteRequest("agent"))
+    chunks = [chunk async for chunk in response.body_iterator]
+
+    assert any("Done. Created and verified" in chunk for chunk in chunks)
+    assert len(captured["saved"]) == 1
+    assert captured["saved"][0][0][3] == (
+        "Done. Created and verified `report.md`.\n\n"
+        "[Agent stopped: Model request failed (HTTP 504)]"
+    )
+    assert "post_processed" not in captured
+
+
+@pytest.mark.asyncio
+async def test_note_chat_keeps_the_agent_terminal_sent_after_the_error(monkeypatch):
+    # With partial output the loop sends agent_terminal after the error; its
+    # save (round texts, tool events) is the one kept, not a second one.
+    captured = {}
+    error_chunk = 'event: error\ndata: {"status": 500, "error": "boom"}\n\n'
+    partial = 'data: {"delta": "Half an answer"}\n\n'
+    terminal = (
+        'data: {"type": "agent_terminal", "data": {"failed": true, '
+        '"failure": {"status": 500}, "round_texts": ["Half an answer"]}}\n\n'
+    )
+    endpoint = _chat_stream_endpoint(
+        monkeypatch, "agent", captured, agent_chunks=[partial, error_chunk, terminal], capture_completion=True,
+    )
+    _note_scoped(monkeypatch)
+
+    response = await endpoint(_RouteRequest("agent"))
+    [chunk async for chunk in response.body_iterator]
+
+    assert len(captured["saved"]) == 1
+    saved_args, _saved_kwargs = captured["saved"][0]
+    assert saved_args[3] == "Half an answer\n\n[Agent stopped: Model request failed (HTTP 500)]"
+    assert saved_args[4]["round_texts"] == ["Half an answer"]
     assert "post_processed" not in captured
 
 
@@ -1753,6 +1897,36 @@ async def test_chat_stream_threads_form_endpoint_id_to_descriptor_builder(monkey
 
 
 @pytest.mark.asyncio
+async def test_model_reconciliation_clears_stale_thinking_toggle(monkeypatch):
+    captured = {}
+    endpoint = _chat_stream_endpoint(
+        monkeypatch,
+        "agent",
+        captured,
+        session_model="qwen3-thinking",
+    )
+
+    def switch_to_grok(request, session, session_id, form_data, owner=None):
+        session.model = "x-ai/grok-4.5"
+        session.endpoint_url = "https://openrouter.ai/api/v1/chat/completions"
+
+    monkeypatch.setattr(
+        chat_routes,
+        "_reconcile_selected_route_from_request",
+        switch_to_grok,
+    )
+    request = _RouteRequest("agent")
+    request._form["thinking_mode"] = "on"
+
+    response = await endpoint(request)
+    async for _chunk in response.body_iterator:
+        pass
+
+    assert captured["agent"]["primary"][1] == "x-ai/grok-4.5"
+    assert captured["agent"]["thinking_mode"] == "off"
+
+
+@pytest.mark.asyncio
 async def test_nonstream_chat_threads_request_endpoint_id_to_descriptor_builder(
     monkeypatch,
 ):
@@ -2248,6 +2422,9 @@ def test_multi_round_agent_uses_only_selected_model(monkeypatch):
             yield f'data: {json.dumps({"delta": "done"})}\n\n'
         yield "data: [DONE]\n\n"
 
+    from tests.runtime_evidence_helpers import authoritative_executor
+
+    @authoritative_executor
     async def fake_execute(block, *args, **kwargs):
         return "bash", {"output": "ok", "exit_code": 0}
 
@@ -2271,6 +2448,38 @@ def test_multi_round_agent_uses_only_selected_model(monkeypatch):
         [("https://selected.example/v1", "selected-model")],
     ]
     assert any('"delta": "done"' in chunk for chunk in chunks)
+
+
+def test_agent_stream_attributes_model_response_reference_to_round(monkeypatch):
+    monkeypatch.setattr(agent_loop, "get_setting", lambda key, default=None: default)
+    monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None)
+    monkeypatch.setattr(agent_loop, "estimate_tokens", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(agent_loop, "blocked_tools_for_owner", lambda owner: set())
+
+    async def fake_stream(candidates, messages, **kwargs):
+        yield 'data: {"type": "model_response_ref", "response_id": "response-neutral-1", "model": "policy-model"}\n\n'
+        yield 'data: {"delta": "complete"}\n\n'
+        yield "data: [DONE]\n\n"
+
+    monkeypatch.setattr(agent_loop, "stream_llm_with_fallback", fake_stream)
+
+    chunks = _collect(
+        agent_loop.stream_agent_loop(
+            "https://model.invalid/v1",
+            "policy-model",
+            [{"role": "user", "content": "Return a short status."}],
+            max_rounds=1,
+            relevant_tools=set(),
+            fallbacks=[],
+            _is_teacher_run=True,
+        )
+    )
+
+    reference = json.loads(next(
+        chunk for chunk in chunks if '"type": "model_response_ref"' in chunk
+    )[6:])
+    assert reference["response_id"] == "response-neutral-1"
+    assert reference["round"] == 1
 
 
 def test_multi_round_agent_pins_answering_fallback_for_the_run(monkeypatch):
@@ -2352,6 +2561,7 @@ def test_late_agent_fallback_records_each_round_and_stays_pinned(monkeypatch):
     monkeypatch.setattr(agent_loop, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None)
     monkeypatch.setattr(agent_loop, "estimate_tokens", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(agent_loop, "blocked_tools_for_owner", lambda owner: set())
     monkeypatch.setattr(agent_loop, "_agent_route_tool_mode", lambda url, model, owner=None, headers=None: (True, False, False))
 
     async def fake_stream(candidates, messages, **kwargs):
@@ -2389,6 +2599,7 @@ def test_late_agent_fallback_records_each_round_and_stays_pinned(monkeypatch):
             headers=primary[2],
             max_rounds=4,
             relevant_tools={"bash"},
+            workspace="/workspace",
             fallbacks=[backup],
             fallback_statuses=FOREGROUND_AVAILABILITY_STATUSES,
             fallback_on_empty=False,
@@ -2496,6 +2707,7 @@ def test_agent_terminal_later_round_error_stops_after_completed_tool(
             [{"role": "user", "content": "Run one tool."}],
             max_rounds=3,
             relevant_tools={"bash"},
+            workspace="/workspace",
             fallback_statuses=FOREGROUND_AVAILABILITY_STATUSES,
             fallback_on_empty=False,
             _is_teacher_run=True,
@@ -2880,6 +3092,7 @@ def test_agent_metrics_attribute_usage_to_each_answering_route(monkeypatch):
     monkeypatch.setattr(agent_loop, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None)
     monkeypatch.setattr(agent_loop, "estimate_tokens", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(agent_loop, "blocked_tools_for_owner", lambda owner: set())
     monkeypatch.setattr(
         agent_loop,
         "_agent_route_tool_mode",
@@ -2917,6 +3130,7 @@ def test_agent_metrics_attribute_usage_to_each_answering_route(monkeypatch):
         headers=primary[2],
         max_rounds=3,
         relevant_tools={"bash"},
+        workspace="/workspace",
         fallbacks=[backup],
         route_descriptors=[
             {"endpoint_id": "paid", "endpoint_label": "Paid", "endpoint_cost_tracked": True},
@@ -3100,6 +3314,7 @@ def test_force_answer_recovery_persists_and_bills_pinned_fallback_route(
         headers=primary[2],
         max_rounds=6,
         relevant_tools={"bash"},
+        workspace="/workspace",
         fallbacks=[backup],
         route_descriptors=[
             {
@@ -3122,7 +3337,9 @@ def test_force_answer_recovery_persists_and_bills_pinned_fallback_route(
         (primary[0], primary[1]),
         (backup[0], backup[1]),
     ]
-    assert requests_by_round[1:] == [[(backup[0], backup[1])]] * 5
+    # The loop breaker asks the pinned fallback route to make one recovery
+    # attempt, then synthesizes instead of repeating the failed tool call.
+    assert requests_by_round[1:] == [[(backup[0], backup[1])]] * 2
     assert len(synthesis_calls) == 1
     assert synthesis_calls[0]["url"] == backup[0]
     assert synthesis_calls[0]["model"] == backup[1]
@@ -3135,7 +3352,7 @@ def test_force_answer_recovery_persists_and_bills_pinned_fallback_route(
     assert metrics["round_models"][-1] == backup[1]
     assert metrics["round_endpoint_ids"][-1] == "backup-ep"
     assert metrics["usage_buckets"][-1] == {
-        "round": 6,
+        "round": 3,
         "model": backup[1],
         "endpoint_id": "backup-ep",
         "endpoint_label": "Backup",
@@ -3144,7 +3361,7 @@ def test_force_answer_recovery_persists_and_bills_pinned_fallback_route(
         "usage_source": "estimated",
         "endpoint_cost_tracked": True,
     }
-    assert len(metrics["usage_buckets"]) == 7
+    assert len(metrics["usage_buckets"]) == 4
 
 
 def test_agent_terminal_retains_completed_paid_fallback_usage(monkeypatch):
@@ -3154,6 +3371,7 @@ def test_agent_terminal_retains_completed_paid_fallback_usage(monkeypatch):
     monkeypatch.setattr(agent_loop, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(agent_loop, "get_mcp_manager", lambda: None)
     monkeypatch.setattr(agent_loop, "estimate_tokens", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(agent_loop, "blocked_tools_for_owner", lambda owner: set())
     monkeypatch.setattr(
         agent_loop,
         "_agent_route_tool_mode",
@@ -3188,6 +3406,7 @@ def test_agent_terminal_retains_completed_paid_fallback_usage(monkeypatch):
         headers=primary[2],
         max_rounds=3,
         relevant_tools={"bash"},
+        workspace="/workspace",
         fallbacks=[backup],
         route_descriptors=[
             {"endpoint_id": "local", "endpoint_label": "Local", "endpoint_cost_tracked": False},
@@ -3298,7 +3517,7 @@ def test_agent_fallback_request_uses_candidate_context_budget(
     round_number = 0
     primary = ("https://selected.example/v1", "selected-model", {})
     backup = ("https://backup.example/v1", "backup-model", {})
-    latest_user = "LATEST USER TURN MUST SURVIVE"
+    latest_user = "CURRENT USER TURN MUST SURVIVE"
     history = [
         {"role": "user" if index % 2 == 0 else "assistant", "content": f"history-{index}"}
         for index in range(20)
@@ -3387,6 +3606,7 @@ def test_agent_fallback_request_uses_candidate_context_budget(
             headers=primary[2],
             max_rounds=2,
             relevant_tools={"bash"},
+            workspace="/workspace",
             fallbacks=[backup],
             fallback_statuses=FOREGROUND_AVAILABILITY_STATUSES,
             fallback_on_empty=False,
@@ -3634,16 +3854,26 @@ def test_skill_activation_reaches_later_fallback_request_and_pinned_round(monkey
         for schema in round_two_requests[0]["kwargs"]["tools"]
     }
     assert "grep" in primary_schema_names
-    assert round_two_requests[1]["kwargs"]["tools"] is None
-    assert any(
-        "route=odysseus-qwen-backup; tools=grep,manage_skills" in (message.get("content") or "")
+    fallback_schema_names = {
+        schema["function"]["name"]
+        for schema in round_two_requests[1]["kwargs"]["tools"]
+    }
+    assert {"grep", "manage_skills"} <= fallback_schema_names
+    fallback_route_prompt = next(
+        message.get("content") or ""
         for message in round_two_requests[1]["messages"]
+        if "route=odysseus-qwen-backup; tools=" in (message.get("content") or "")
     )
+    fallback_tool_names = set(fallback_route_prompt.partition("tools=")[2].split(","))
+    assert {"grep", "manage_skills"} <= fallback_tool_names
 
     round_three_candidates, round_three_requests = requests_by_round[2]
     assert round_three_candidates == [backup]
-    assert any(
-        "route=odysseus-qwen-backup; tools=grep,manage_skills" in (message.get("content") or "")
+    pinned_route_prompt = next(
+        message.get("content") or ""
         for message in round_three_requests[0]["messages"]
+        if "route=odysseus-qwen-backup; tools=" in (message.get("content") or "")
     )
+    pinned_tool_names = set(pinned_route_prompt.partition("tools=")[2].split(","))
+    assert {"grep", "manage_skills"} <= pinned_tool_names
     assert any('"delta": "pinned backup answer"' in chunk for chunk in chunks)
