@@ -1,6 +1,6 @@
 /* ============================================ */
 /* LlamaVoyage — LlamaTray Midnight theme       */
-/* v1.0.6                                       */
+/* v1.1.0                                       */
 /* ============================================ */
 /*
  * Voyage's signature palette: a deep, MAT night (obsidian) canvas with a
@@ -43,26 +43,108 @@
  * .mic-mode gets a quiet violet wash; the recording state (the button's
  * data-mode="recording") breathes with a 1.8s pulse — attention-grabbing
  * without glare.
+ *
+ * v1.1.0 — Tier 1 Faustus-inspired visual system + Tier 2 components:
+ *   • Dual-recipe "sauce": Velvet Obsidian stays the DEFAULT recipe, a
+ *     dedicated warm-paper Light recipe serves
+ *     html[data-voyage-scheme="light"]:not([data-voyage-custom="preset"]),
+ *     and html[data-voyage-custom="preset"] NO LONGER forces the 5 base
+ *     variables, so user-selected themes (cyberpunk, forest, retrowave…)
+ *     apply cleanly. Everything Voyage-ish (glass, washes, shadows, rail,
+ *     components) is adaptive through --lv-* tokens derived from
+ *     var(--panel) / var(--border) / var(--red).
+ *   • Character layer (pure CSS, strippable): dot-grid + faint ember glow
+ *     on .chat-container when no canvas pattern is active, a top-edge
+ *     light highlight on glass surfaces, crimson destructive/stop
+ *     separation, and narrow-window / sidebar-mini polish.
+ *   • Tier 2 components: .lv-rail-indicator (spring-eased sidebar node),
+ *     glass command palette (.lv-palette-*), reply/choice/entity cards
+ *     (.lv-reply-cards, .lv-choice-*, .lv-entity-card, .lv-json-toggle),
+ *     3-level fold controls (.lv-fold-*, .msg-ai[data-lv-fold]) and the
+ *     voice-loop toggle (.lv-voice-loop-*). All motion honours
+ *     prefers-reduced-motion.
  */
 
-/* ── Core palette (forced over theme.js inline styles) ── */
+/* ══════════════════════════════════════════════ */
+/* Recipe A — Velvet Obsidian (dark, DEFAULT)     */
+/* Applies when html carries neither the preset   */
+/* marker nor the light-scheme marker.            */
+/* ══════════════════════════════════════════════ */
 
-:root {
+:root:not([data-voyage-custom="preset"]):not([data-voyage-scheme="light"]),
+html:not([data-voyage-custom="preset"]):not([data-voyage-scheme="light"]) body {
+  /* Core palette (forced over theme.js inline styles) */
   --bg: #0d0e15 !important;          /* matte deep-night obsidian */
   --panel: #141622 !important;       /* velvet panel, faint violet undertone */
   --border: #23263b !important;      /* quiet, refined hairline */
   --fg: #e2e4ed !important;          /* warm broken white / lavender */
   --red: #7c5cf6 !important;         /* saturated, calmed violet accent */
   --brand-color: #7c5cf6 !important; /* sidebar brand, welcome title/logo */
+
+  /* Voyage layer tokens (dark) */
+  --lv-glass-bg: rgba(20, 22, 34, 0.75);
+  --lv-glass-border: rgba(124, 92, 246, 0.15);
+  --lv-glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37),
+                     0 0 12px rgba(124, 92, 246, 0.10),
+                     inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --lv-scrim: rgba(8, 9, 14, 0.55);
+  --lv-brand-text: #a78bfa;          /* wordmark / welcome title lavender */
+  --lv-danger: #c8323e;              /* destructive crimson */
+  --lv-danger-soft: #e46e76;         /* destructive hover crimson */
+  --lv-dot-grid: rgba(226, 228, 237, 0.05);
+  --lv-ember: rgba(124, 92, 246, 0.10);
 }
 
-html, body {
-  --bg: #0d0e15 !important;
-  --panel: #141622 !important;
-  --border: #23263b !important;
-  --fg: #e2e4ed !important;
-  --red: #7c5cf6 !important;
-  --brand-color: #7c5cf6 !important;
+/* ══════════════════════════════════════════════ */
+/* Recipe B — Warm Paper (light)                  */
+/* html[data-voyage-scheme="light"] without a     */
+/* user preset: warm paper canvas, deep-violet    */
+/* accent, frosted LIGHT glass, paper shadows.    */
+/* ══════════════════════════════════════════════ */
+
+html[data-voyage-scheme="light"]:not([data-voyage-custom="preset"]) {
+  /* Core palette */
+  --bg: #f4f2ee !important;          /* warm paper */
+  --panel: #eae6de !important;       /* aged-paper panel */
+  --border: #d5cfc3 !important;      /* warm hairline */
+  --fg: #1d1e26 !important;          /* near-ink text */
+  --red: #6246ea !important;         /* deep violet accent */
+  --brand-color: #6246ea !important;
+
+  /* Voyage layer tokens (light) */
+  --lv-glass-bg: rgba(244, 242, 238, 0.82);
+  --lv-glass-border: rgba(98, 70, 234, 0.16);
+  --lv-glass-shadow: 0 8px 28px rgba(120, 100, 70, 0.16),
+                     0 1px 3px rgba(120, 100, 70, 0.10),
+                     inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --lv-scrim: rgba(74, 63, 44, 0.30);
+  --lv-brand-text: #4b34b8;          /* dark violet text on paper */
+  --lv-danger: #c8323e;
+  --lv-danger-soft: #e46e76;
+  --lv-dot-grid: rgba(29, 30, 38, 0.055);
+  --lv-ember: rgba(98, 70, 234, 0.08);
+}
+
+/* ══════════════════════════════════════════════ */
+/* Recipe C — User preset passthrough             */
+/* html[data-voyage-custom="preset"]: the 5 base  */
+/* variables are NOT forced — theme.js inline     */
+/* preset colors win. The Voyage layer stays via  */
+/* --lv-* tokens derived from the preset's own    */
+/* --panel / --border / --red.                    */
+/* ══════════════════════════════════════════════ */
+
+html[data-voyage-custom="preset"] {
+  --lv-glass-bg: color-mix(in srgb, var(--panel) 76%, transparent);
+  --lv-glass-border: color-mix(in srgb, var(--red) 16%, transparent);
+  --lv-glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.35),
+                     inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --lv-scrim: rgba(0, 0, 0, 0.50);
+  --lv-brand-text: var(--red);
+  --lv-danger: #c8323e;
+  --lv-danger-soft: #e46e76;
+  --lv-dot-grid: color-mix(in srgb, var(--fg) 5%, transparent);
+  --lv-ember: color-mix(in srgb, var(--red) 9%, transparent);
 }
 
 /* ── Typography: soft, antialiased rendering ── */
@@ -72,7 +154,10 @@ html, body {
   -moz-osx-font-smoothing: grayscale !important;
 }
 
-/* ── Glass surfaces: cards, panels, popovers ── */
+/* ── Glass surfaces: cards, panels, popovers ──
+   Token-driven so every recipe (dark / light / preset) paints its own
+   frosted surface. The shadow token carries the subtle top-edge light
+   highlight (Faustus character layer). */
 
 .sidebar,
 .modal,
@@ -87,8 +172,8 @@ body.login-page .card {
   border-radius: 14px !important;
   backdrop-filter: blur(16px) !important;
   -webkit-backdrop-filter: blur(16px) !important;
-  background: rgba(20, 22, 34, 0.75) !important;
-  border: 1px solid rgba(124, 92, 246, 0.15) !important;
+  background: var(--lv-glass-bg) !important;
+  border: 1px solid var(--lv-glass-border) !important;
 }
 
 /* Chat bubbles keep their backgrounds (user/AI contrast) but soften corners. */
@@ -107,16 +192,29 @@ body.login-page .card {
 .adm-provider-menu,
 .admin-card,
 body.login-page .card {
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37),
-              0 0 12px rgba(124, 92, 246, 0.10) !important;
+  box-shadow: var(--lv-glass-shadow) !important;
 }
 
-/* ── Primary buttons: calmed violet gradient ── */
+/* ── Faustus character: dot-grid + ember on the chat canvas ──
+   Only when no upstream background pattern is active (every pattern —
+   CSS grid or canvas-based — sets a bg-pattern-* class on <body>). */
+
+body:not([class*="bg-pattern"]) .chat-container {
+  background-image:
+    radial-gradient(circle, var(--lv-dot-grid) 1px, transparent 1.5px),
+    radial-gradient(ellipse 65% 42% at 50% -10%, var(--lv-ember), transparent 72%);
+  background-size: 22px 22px, 100% 100%;
+  background-repeat: repeat, no-repeat;
+}
+
+/* ── Primary buttons: calmed violet gradient ──
+   The gradient endpoint is derived from --red, so light and preset
+   recipes get a coherent darker stop automatically. */
 
 .send-btn,
 .confirm-btn-primary,
 #submitBtn {
-  background: linear-gradient(135deg, #7c5cf6 0%, #6a4de0 100%) !important;
+  background: linear-gradient(135deg, var(--red) 0%, color-mix(in srgb, var(--red) 86%, #100c1c) 100%) !important;
   border-radius: 10px !important;
   color: #ffffff !important;
   transition: all 0.2s ease !important;
@@ -125,7 +223,7 @@ body.login-page .card {
 .send-btn:hover,
 .confirm-btn-primary:hover,
 #submitBtn:hover {
-  box-shadow: 0 0 18px rgba(124, 92, 246, 0.15) !important;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--red) 15%, transparent) !important;
 }
 
 /* ── Soft violet focus glow (subtle) ── */
@@ -134,12 +232,13 @@ input:focus,
 textarea:focus,
 button:focus,
 select:focus {
-  box-shadow: 0 0 12px rgba(124, 92, 246, 0.15) !important;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--red) 15%, transparent) !important;
 }
 
 /* ── Sidebar: velvet rail (pure CSS, upstream DOM untouched) ──
    The violet spine + hover washes. Icons are NOT resized or reshaped —
-   they keep their upstream natural size and flexible alignment. */
+   they keep their upstream natural size and flexible alignment. All
+   washes derive from --red so presets keep their identity. */
 
 .sidebar {
   width: 224px; /* plain rule: only the default moves, drag-resize wins */
@@ -158,7 +257,7 @@ select:focus {
   left: 11px;
   width: 2px;
   border-radius: 1px;
-  background: rgba(124, 92, 246, 0.20);
+  background: color-mix(in srgb, var(--red) 20%, transparent);
   pointer-events: none;
 }
 
@@ -170,30 +269,62 @@ select:focus {
 }
 
 .sidebar .list-item:hover {
-  background: rgba(124, 92, 246, 0.08);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
 }
 
 /* Active tool views (upstream toggles .active, e.g. app.js tool sync). */
 .sidebar .list-item.active {
-  background: rgba(124, 92, 246, 0.12);
-  color: #e2e4ed;
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--fg);
 }
 
 /* Current chat: gentle wash + a thin, non-glowing accent bar. */
 #sessions-section .list-item.active-session {
-  background: rgba(124, 92, 246, 0.10) !important;
+  background: color-mix(in srgb, var(--red) 10%, transparent) !important;
   border-radius: 8px;
-  box-shadow: inset 2px 0 0 rgba(124, 92, 246, 0.70);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--red) 70%, transparent);
+}
+
+/* ── Tier 2: rail indicator ──
+   A 10px violet node riding the spine inside .sidebar-inner. JS moves it
+   with an inline transform; the spring transition + breathing ring are
+   pure CSS. Hidden whenever the rail collapses (mini/off). */
+
+.sidebar .sidebar-inner .lv-rail-indicator {
+  position: absolute;
+  left: 7px;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent);
+  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 180ms ease;
+  pointer-events: none;
+  z-index: 2;
+  will-change: transform;
+  animation: lv-rail-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes lv-rail-breathe {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 16%, transparent); }
+  50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 30%, transparent); }
+}
+
+html.ody-sidebar-mini .lv-rail-indicator,
+html.ody-sidebar-off .lv-rail-indicator {
+  opacity: 0;
+  animation: none;
 }
 
 /* ── Brand: sidebar mark ──
    Upstream rule (style.css ~L630): color: var(--brand-color, var(--red)).
-   --brand-color is forced above; the explicit rule pins the lighter
-   lavender for the wordmark text. */
+   --brand-color is forced in the dark/light recipes; --lv-brand-text pins
+   the lighter lavender (dark) / deep violet (light) wordmark text. */
 
 .sidebar-brand-title {
-  color: #a78bfa !important;
-  fill: #7c5cf6 !important;
+  color: var(--lv-brand-text) !important;
+  fill: var(--red) !important;
 }
 
 /* ── Brand: welcome screen title + llama mark ──
@@ -204,18 +335,18 @@ select:focus {
    stay dark, so we drive color, not a blanket fill. */
 
 #welcome-screen .welcome-name {
-  color: #a78bfa !important;
+  color: var(--lv-brand-text) !important;
   background: none !important;
-  -webkit-text-fill-color: #a78bfa !important;
-  text-shadow: 0 0 18px rgba(124, 92, 246, 0.15) !important;
+  -webkit-text-fill-color: var(--lv-brand-text) !important;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--red) 15%, transparent) !important;
 }
 
 #welcome-screen .welcome-boat {
-  color: #7c5cf6 !important;
+  color: var(--red) !important;
 }
 
 #welcome-screen .welcome-boat path[fill="currentColor"] {
-  fill: #7c5cf6 !important;
+  fill: var(--red) !important;
 }
 
 /* ── Coral purge: crush leftover literal #e06c75 ──
@@ -223,44 +354,359 @@ select:focus {
    pre-paint loader wave) and SVGs whose fill attribute is literal coral.
    .text-danger / .coral-text are reserved hooks — no upstream element
    uses them today. (Data-URI SVGs embedded in style.css background-image
-   cannot be reached by selectors.) */
+   cannot be reached by selectors.)
+   Gated to non-preset mode: a user preset that legitimately uses coral
+   must keep it. Purge target follows --red (violet dark / deep violet
+   light). */
 
-[style*="e06c75"],
-.text-danger,
-.coral-text,
-svg[fill="#e06c75"] {
-  color: #7c5cf6 !important;
-  fill: #7c5cf6 !important;
+html:not([data-voyage-custom="preset"]) [style*="e06c75"],
+html:not([data-voyage-custom="preset"]) .text-danger,
+html:not([data-voyage-custom="preset"]) .coral-text,
+html:not([data-voyage-custom="preset"]) svg[fill="#e06c75"] {
+  color: var(--red) !important;
+  fill: var(--red) !important;
+}
+
+/* ── Destructive / stop separation ──
+   Danger and "stop streaming" must never read as brand violet. Crimson
+   accents keep them unmistakable in every recipe. */
+
+.dropdown-item-danger {
+  color: var(--lv-danger) !important;
+}
+
+.dropdown-item-danger:hover {
+  background: color-mix(in srgb, var(--lv-danger) 12%, transparent) !important;
+}
+
+.msg-action-btn[data-action="delete"]:hover {
+  color: var(--lv-danger-soft) !important;
+}
+
+/* Stop button while streaming: crimson wash instead of the violet
+   gradient (upstream svg animations keep running). */
+.send-btn[data-mode="streaming"] {
+  background: color-mix(in srgb, var(--lv-danger) 16%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--lv-danger) 55%, transparent) !important;
+  color: var(--lv-danger-soft) !important;
+}
+
+.send-btn[data-mode="streaming"]:hover {
+  box-shadow: 0 0 14px color-mix(in srgb, var(--lv-danger) 25%, transparent) !important;
 }
 
 /* ── Voice: mic-mode send button (upstream morphs send → mic when the
    STT provider is enabled and the input is empty) ── */
 
 .send-btn.mic-mode {
-  background: rgba(124, 92, 246, 0.16) !important;
-  color: #a78bfa !important;
-  border: 1px solid rgba(124, 92, 246, 0.35) !important;
-  box-shadow: 0 0 12px rgba(124, 92, 246, 0.15) !important;
+  background: color-mix(in srgb, var(--red) 16%, transparent) !important;
+  color: var(--lv-brand-text) !important;
+  border: 1px solid color-mix(in srgb, var(--red) 35%, transparent) !important;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--red) 15%, transparent) !important;
 }
 
 .send-btn.mic-mode:hover {
-  background: rgba(124, 92, 246, 0.26) !important;
-  box-shadow: 0 0 16px rgba(124, 92, 246, 0.25) !important;
+  background: color-mix(in srgb, var(--red) 26%, transparent) !important;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--red) 25%, transparent) !important;
 }
 
 /* ── Voice: recording state — calm breathing pulse (1.8s) ──
    app.js sets sendBtn.dataset.mode = 'recording' while the mic is hot. */
 
 .send-btn[data-mode="recording"] {
-  background: rgba(124, 92, 246, 0.22) !important;
+  background: color-mix(in srgb, var(--red) 22%, transparent) !important;
   color: #ffffff !important;
-  border: 1px solid rgba(124, 92, 246, 0.45) !important;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent) !important;
   animation: lv-rec-pulse 1.8s ease-in-out infinite;
 }
 
 @keyframes lv-rec-pulse {
-  0%, 100% { box-shadow: 0 0 8px rgba(124, 92, 246, 0.15); }
-  50%      { box-shadow: 0 0 20px rgba(124, 92, 246, 0.40); }
+  0%, 100% { box-shadow: 0 0 8px color-mix(in srgb, var(--red) 15%, transparent); }
+  50%      { box-shadow: 0 0 20px color-mix(in srgb, var(--red) 40%, transparent); }
+}
+
+/* ── Tier 2: voice-loop toggle (beside send/mic) + status pill ── */
+
+.lv-voice-loop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-left: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  color: color-mix(in srgb, var(--fg) 80%, transparent);
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.lv-voice-loop-btn:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+}
+
+.lv-voice-loop-btn.active {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--red) 24%, transparent);
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+  animation: lv-voice-loop-breathe 2.2s ease-in-out infinite;
+}
+
+/* Breathing state alternates between the recipe violet and a calm
+   emerald — "loop armed, listening". */
+@keyframes lv-voice-loop-breathe {
+  0%, 100% { box-shadow: 0 0 8px color-mix(in srgb, var(--red) 30%, transparent); }
+  50%      { box-shadow: 0 0 16px rgba(52, 211, 153, 0.40); }
+}
+
+.lv-voice-loop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  background: var(--lv-glass-bg);
+  color: color-mix(in srgb, var(--fg) 75%, transparent);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.lv-voice-loop-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(52, 211, 153, 0.9);
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.5);
+  flex-shrink: 0;
+}
+
+/* ── Tier 2: command palette (glass overlay, z-index 310) ── */
+
+#lv-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 310;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 16px;
+  background: var(--lv-scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+#lv-palette-overlay.hidden {
+  display: none;
+}
+
+.lv-palette-popup {
+  width: min(560px, 100%);
+  border-radius: 14px;
+  background: var(--lv-glass-bg);
+  border: 1px solid var(--lv-glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--lv-glass-shadow);
+  overflow: hidden;
+}
+
+.lv-palette-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px 16px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--lv-glass-border);
+  border-radius: 0;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.95rem;
+  outline: none;
+}
+
+.lv-palette-input::placeholder {
+  color: color-mix(in srgb, var(--fg) 45%, transparent);
+}
+
+.lv-palette-list {
+  max-height: min(320px, 46vh);
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.lv-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--fg);
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.lv-palette-item:hover {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+
+/* Keyboard highlight: wash + thin accent bar, crisp and non-glowing. */
+.lv-palette-item.selected {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--red) 70%, transparent);
+}
+
+.lv-palette-badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  color: color-mix(in srgb, var(--fg) 60%, transparent);
+  font-size: 0.68rem;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.lv-palette-kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: color-mix(in srgb, var(--fg) 75%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+/* ── Tier 2: reply cards / choices / entities / JSON toggle ──
+   Clean interactive cards for choices / decision / entity fenced
+   blocks. Surfaces derive from --panel; accents from --red. */
+
+.lv-reply-cards {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.lv-choice-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin: 10px 0;
+}
+
+.lv-choice-btn {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.lv-choice-btn:hover {
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+  transform: translateY(-1px);
+}
+
+.lv-entity-card {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--lv-glass-border);
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  color: var(--fg);
+  font-size: 0.9rem;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.lv-entity-card:hover {
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+}
+
+.lv-json-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  background: transparent;
+  color: color-mix(in srgb, var(--fg) 75%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.lv-json-toggle:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+}
+
+/* ── Tier 2: 3-level fold controls (.msg-footer) ──
+   Compact pills: full / key / outline. Active state picks up the
+   recipe accent. */
+
+.msg-footer .lv-fold-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.lv-fold-btn {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  background: transparent;
+  color: color-mix(in srgb, var(--fg) 70%, transparent);
+  font-size: 0.7rem;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.lv-fold-btn:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+}
+
+.lv-fold-btn.active {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+  color: var(--lv-brand-text);
+}
+
+/* Fold collapse (CSS-only; markup carries the data attribute):
+   key     → keep .lv-fold-lead + headings; drop verbose body
+             paragraphs, code blocks and lists.
+   outline → keep .lv-fold-lead + headings + lists (the outline);
+             drop paragraphs and code. */
+
+.msg-ai[data-lv-fold="key"] p:not(.lv-fold-lead),
+.msg-ai[data-lv-fold="key"] pre,
+.msg-ai[data-lv-fold="key"] ul,
+.msg-ai[data-lv-fold="key"] ol {
+  display: none;
+}
+
+.msg-ai[data-lv-fold="outline"] p:not(.lv-fold-lead),
+.msg-ai[data-lv-fold="outline"] pre {
+  display: none;
 }
 
 /* ── Login page: vertically centered glass card ── */
@@ -268,4 +714,58 @@ svg[fill="#e06c75"] {
 body.login-page {
   align-items: center !important;
   padding-top: 0 !important;
+}
+
+/* ── Responsive / compact narrow-window polish ── */
+
+@media (max-width: 767px) {
+  /* Clean composer padding with safe-area support (tokens come from
+     00-tokens.css: --safe-bottom etc.). */
+  .chat-input-bar {
+    padding: 8px 10px calc(8px + var(--safe-bottom, 0px)) !important;
+    border-radius: 14px !important;
+  }
+
+  .chat-container {
+    padding-bottom: max(0px, var(--safe-bottom, 0px));
+  }
+
+  .lv-palette-popup {
+    width: 100%;
+  }
+
+  #lv-palette-overlay {
+    padding: 8vh 10px calc(10px + var(--safe-bottom, 0px));
+  }
+
+  .lv-choice-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Sidebar-mini: the icon rail is the only navigation — keep it crisp. */
+html.ody-sidebar-mini .icon-rail > * {
+  flex-shrink: 0;
+  align-self: center;
+}
+
+/* ── Reduced motion: kill every Voyage animation/transition ── */
+
+@media (prefers-reduced-motion: reduce) {
+  .send-btn[data-mode="recording"],
+  .lv-rail-indicator,
+  .lv-voice-loop-btn.active {
+    animation: none !important;
+  }
+
+  .lv-rail-indicator,
+  .lv-choice-btn,
+  .lv-entity-card,
+  .lv-fold-btn,
+  .lv-json-toggle,
+  .lv-voice-loop-btn,
+  .lv-palette-item,
+  .sidebar .list-item {
+    transition: none !important;
+  }
 }

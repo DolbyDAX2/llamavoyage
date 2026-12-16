@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#161a2b"/>
+      <stop offset="100%" stop-color="#0b0d15"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#7c5cf6" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#7c5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="llamaGrad" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#d2daff"/>
+      <stop offset="52%" stop-color="#a8b5f7"/>
+      <stop offset="100%" stop-color="#7c5cf6"/>
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7c5cf6" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#c4b5fd" stop-opacity="0.55"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded-square dark tile matching LlamaTray -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bgGrad)" stroke="#252a45" stroke-width="2.5"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#glow)"/>
+
+  <!-- 4-point compass star (Voyage accent) -->
+  <path d="M188 46 L191.5 56.5 L202 60 L191.5 63.5 L188 74 L184.5 63.5 L174 60 L184.5 56.5 Z" fill="#c4b5fd" opacity="0.95"/>
+
+  <!-- Back ear -->
+  <path d="M104 92 C101 64 106 46 114 46 C121 46 124 62 122 84 Z" fill="#8b97de" opacity="0.72"/>
+  <!-- Front ear -->
+  <path d="M124 84 C124 54 130 39 138 39 C146 39 148 56 144 82 Z" fill="url(#llamaGrad)"/>
+
+  <!-- Head + snout + neck (clean rounded base hovering above the wave) -->
+  <path d="M88 172
+           L88 124
+           C88 92 104 75 128 75
+           L170 75
+           C190 75 200 85 200 98
+           C200 111 189 120 170 120
+           L140 120
+           L140 172
+           Q114 176 88 172 Z"
+        fill="url(#llamaGrad)"/>
+
+  <!-- Cutout eye -->
+  <circle cx="170" cy="94" r="6.2" fill="#0d101b"/>
+
+  <!-- Sleek voyage horizon waves cleanly cradling the llama -->
+  <path d="M48 197 Q94 179 136 196 T208 193"
+        fill="none" stroke="url(#waveGrad)" stroke-width="10" stroke-linecap="round"/>
+  <path d="M72 216 Q114 203 152 215 T196 213"
+        fill="none" stroke="#7c5cf6" stroke-opacity="0.5" stroke-width="5.5" stroke-linecap="round"/>
+</svg>

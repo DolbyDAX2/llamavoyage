@@ -160,6 +160,13 @@ export const SETTINGS_PANELS = Object.freeze([
         keywords: ['tts', 'speech', 'voice', 'read aloud', 'kokoro', 'speed'],
       },
       {
+        id: 'speech-to-text',
+        scope: 'server',
+        label: 'Speech to text',
+        description: 'Provider, Whisper model and language for voice input.',
+        keywords: ['stt', 'speech', 'voice', 'whisper', 'mic', 'microphone', 'transcribe', 'language'],
+      },
+      {
         id: 'writing-style',
         scope: 'writing-style',
         label: 'Writing style',

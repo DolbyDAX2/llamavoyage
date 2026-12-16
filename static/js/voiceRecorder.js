@@ -144,6 +144,9 @@ function insertTranscription(text, showToast) {
 
   // Trigger auto-resize and icon update
   input.dispatchEvent(new Event('input', { bubbles: true }));
+  // Voyage Tier 2: let the voice loop (and any other listener) know a
+  // transcript just landed in the composer.
+  window.dispatchEvent(new CustomEvent('voyage:stt-complete', { detail: { text } }));
   input.focus();
 
   if (showToast) showToast('Transcribed');

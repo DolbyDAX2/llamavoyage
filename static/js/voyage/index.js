@@ -1,0 +1,36 @@
+// ============================================
+// Voyage — Tier 2 entry point
+// ============================================
+// Boots every Voyage enhancement module once the DOM is ready. Each init is
+// individually guarded: a missing hook or a throwing module never breaks the
+// rest of the app (or upstream boot).
+
+import { initThemeBridge } from './themeBridge.js?v=1.1.0';
+import { initRailIndicator } from './railIndicator.js?v=1.1.0';
+import { initCommandPalette } from './commandPalette.js?v=1.1.0';
+import { initReplyEnhancer } from './replyEnhancer.js?v=1.1.0';
+import { initVoiceLoop } from './voiceLoop.js?v=1.1.0';
+
+const MODULES = [
+  ['themeBridge', initThemeBridge],
+  ['railIndicator', initRailIndicator],
+  ['commandPalette', initCommandPalette],
+  ['replyEnhancer', initReplyEnhancer],
+  ['voiceLoop', initVoiceLoop],
+];
+
+function initAll() {
+  for (const [name, init] of MODULES) {
+    try {
+      init();
+    } catch (err) {
+      console.error(`[voyage] ${name} failed to initialize`, err);
+    }
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initAll, { once: true });
+} else {
+  initAll();
+}

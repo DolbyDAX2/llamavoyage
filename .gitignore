@@ -128,3 +128,6 @@ _scratch/
 
 # Real-application browser validation reports (scripts/run_real_playwright_validation.py)
 /artifacts/
+
+# Local Graphify knowledge graph cache
+graphify-out/

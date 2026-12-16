@@ -177,6 +177,7 @@ export async function initSttSettings({ restricted = () => false } = {}) {
   var modelSelect = el('set-sttModelSelect');
   var modelInput = el('set-sttModelInput');
   var modelRow = el('set-sttModelRow');
+  var presetRow = el('set-sttPresetRow');
   var langRow = el('set-sttLangRow');
   var langInput = el('set-sttLangInput');
   var sttMsg = el('set-sttSettingsMsg');
@@ -193,6 +194,7 @@ export async function initSttSettings({ restricted = () => false } = {}) {
     var showModel = prov === 'local' || prov.startsWith('endpoint:');
     var showLang = prov !== 'disabled';
     modelRow.style.display = showModel ? 'flex' : 'none';
+    if (presetRow) presetRow.style.display = isEndpoint() ? 'flex' : 'none';
     langRow.style.display = showLang ? 'flex' : 'none';
     if (isEndpoint()) {
       modelSelect.style.display = 'none'; modelInput.style.display = '';
@@ -251,8 +253,13 @@ export async function initSttSettings({ restricted = () => false } = {}) {
       var enabled = sttEnabledToggle ? sttEnabledToggle.checked : false;
       await _postSettings({ stt_enabled: enabled, stt_provider: provSel.value, stt_model: getModel() || 'base', stt_language: langInput.value.trim() });
       sttMsg.textContent = 'Saved'; sttMsg.style.color = 'var(--fg)'; setTimeout(() => { sttMsg.textContent = ''; }, 2000);
-      // Notify voiceRecorder of effective provider and update send button icon
-      if (window.voiceRecorderModule) window.voiceRecorderModule._sttProvider = effectiveProvider();
+      // Notify voiceRecorder of effective provider + language and update send button icon
+      if (window.voiceRecorderModule) {
+        window.voiceRecorderModule._sttProvider = effectiveProvider();
+        if (typeof window.voiceRecorderModule.refreshSttProvider === 'function') {
+          window.voiceRecorderModule.refreshSttProvider();
+        }
+      }
       if (window._updateSendBtnIcon) window._updateSendBtnIcon();
     } catch (e) { sttMsg.textContent = e.status === 403 ? 'Admin access is required to change these settings.' : 'Failed to save'; sttMsg.style.color = 'var(--red)'; }
   }
@@ -262,4 +269,12 @@ export async function initSttSettings({ restricted = () => false } = {}) {
   modelInput.addEventListener('change', saveSTT);
   langInput.addEventListener('change', saveSTT);
   if (sttEnabledToggle) sttEnabledToggle.addEventListener('change', function() { syncSttDisabled(); saveSTT(); });
+  if (presetRow) {
+    presetRow.querySelectorAll('[data-stt-preset]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        modelInput.value = btn.getAttribute('data-stt-preset') || '';
+        saveSTT();
+      });
+    });
+  }
 }

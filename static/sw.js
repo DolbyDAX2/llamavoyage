@@ -62,7 +62,7 @@ const PRECACHE = [
   '/static/css/documents-gallery-editor.css?v=20261117settingssearch1',
   '/static/css/email-calendar-notes-tasks.css?v=20261117settingssearch1',
   '/static/css/cookbook-research-memory-settings.css?v=20261117settingssearch1',
-  '/static/custom-theme.css?v=1.0.6',
+  '/static/custom-theme.css?v=1.1.0',
   '/static/app.js?v=20261117settingssearch1',
   '/static/js/storage.js',
   '/static/js/appConfig.js',
@@ -328,6 +328,15 @@ const PRECACHE = [
   '/static/lib/katex/katex.min.js',
   '/static/lib/katex/katex.min.css',
   ...KATEX_FONTS,
+  // Voyage Tier 2 enhancement modules (static/js/voyage/). The version query
+  // on submodule imports in index.js keeps these URLs identical to the ones
+  // the browser actually fetches, so the precache hits.
+  '/static/js/voyage/index.js?v=1.1.0',
+  '/static/js/voyage/themeBridge.js?v=1.1.0',
+  '/static/js/voyage/railIndicator.js?v=1.1.0',
+  '/static/js/voyage/commandPalette.js?v=1.1.0',
+  '/static/js/voyage/replyEnhancer.js?v=1.1.0',
+  '/static/js/voyage/voiceLoop.js?v=1.1.0',
   '/static/manifest.json',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
