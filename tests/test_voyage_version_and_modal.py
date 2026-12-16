@@ -59,7 +59,7 @@ def _format_build_info(payload):
 def test_voyage_version_constant_is_pinned():
     from core.constants import VOYAGE_VERSION
 
-    assert VOYAGE_VERSION == "1.1.2"
+    assert VOYAGE_VERSION == "1.2.0"
 
 
 async def test_version_handler_reports_voyage_version_alongside_upstream_fields():
@@ -67,7 +67,7 @@ async def test_version_handler_reports_voyage_version_alongside_upstream_fields(
 
     payload = await get_version()
 
-    assert payload["voyage_version"] == "1.1.2"
+    assert payload["voyage_version"] == "1.2.0"
     # The upstream trio the sidebar footer already renders must survive.
     assert set(payload) >= {"version", "build", "source_commit"}
     assert all(isinstance(payload[k], str) and payload[k] for k in payload)
@@ -82,14 +82,14 @@ async def test_version_handler_reports_voyage_version_alongside_upstream_fields(
 def test_voyage_payload_leads_with_fork_version_and_keeps_core_title():
     info = _format_build_info(
         {
-            "voyage_version": "1.1.2",
+            "voyage_version": "1.2.0",
             "version": "1.0.4-dev.s1",
             "build": "0.20.19",
             "source_commit": "2a56051cb509b25809cbca49e4cc04487ffecfde",
         }
     )
 
-    assert info["versionLabel"] == "LlamaVoyage v1.1.2"
+    assert info["versionLabel"] == "LlamaVoyage v1.2.0"
     assert info["versionTitle"] == "Odysseus core v1.0.4-dev.s1 · build 0.20.19"
 
 

@@ -4,6 +4,7 @@ This deliberately does not widen SW scope or claim offline SPA root reload.
 The shared helpers are first evaluated offline, after install-time precaching only.
 """
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,6 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node binary not on PATH")
 def test_precached_shared_helpers_import_offline_and_panels_stay_lazy():
+    # Register the exact SW URL the shipped index.html activates, so the test
+    # never pins a stale cache-bust version.
+    index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    sw_match = re.search(r"serviceWorker\.register\('(/static/sw\.js\?v=[^']+)'", index_html)
+    assert sw_match, "no serviceWorker.register('/static/sw.js?v=…') found in static/index.html"
+    sw_url = sw_match.group(1)
     script = r'''
       import assert from 'node:assert/strict';
       import fs from 'node:fs';
@@ -30,7 +37,7 @@ def test_precached_shared_helpers_import_offline_and_panels_stay_lazy():
         const page = await context.newPage();
         await page.goto(`${origin}${panelsPath}`);
         const installed = await page.evaluate(async paths => {
-          await navigator.serviceWorker.register('/static/sw.js?v=20260916autoscroll1');
+          await navigator.serviceWorker.register('__SW_REGISTRATION_URL__');
           const registration = await navigator.serviceWorker.ready;
           if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
           const missing = [];
@@ -86,6 +93,7 @@ def test_precached_shared_helpers_import_offline_and_panels_stay_lazy():
         console.log(JSON.stringify({ ...result, ...installed }));
       } finally { await browser.close(); }
     '''
+    script = script.replace("__SW_REGISTRATION_URL__", sw_url)
     result = subprocess.run(["node", "--input-type=module", "--eval", script], cwd=ROOT, capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     data = json.loads(result.stdout)

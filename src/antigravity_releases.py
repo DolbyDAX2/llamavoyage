@@ -14,10 +14,11 @@ client advertises a current version, with:
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import httpx
 
@@ -165,3 +166,131 @@ def extract_catalog_model_limits(raw_info: Any) -> Dict[str, int]:
             continue
         limits[target_key] = value
     return limits
+
+
+# ---------------------------------------------------------------------------
+# Periodic Antigravity endpoint catalog refresh
+# ---------------------------------------------------------------------------
+
+_CATALOG_SYNC_TTL_SECONDS = 86400.0  # success: refresh at most once per 24 h
+_CATALOG_SYNC_ERROR_BACKOFF_SECONDS = 1800.0  # failure: retry after 30 min
+
+_catalog_sync_lock = threading.Lock()
+# endpoint_id -> monotonic timestamp of the next allowed refresh attempt.
+_catalog_sync_next: Dict[str, float] = {}
+# endpoint_ids with a background refresh thread currently running.
+_catalog_sync_inflight: Set[str] = set()
+
+
+def clear_catalog_refresh_cache() -> None:
+    """Drop every per-endpoint refresh TTL (used by tests and admin actions)."""
+    with _catalog_sync_lock:
+        _catalog_sync_next.clear()
+
+
+def refresh_antigravity_endpoint_models(
+    endpoint_id: str,
+    owner: Optional[str] = None,
+    *,
+    force: bool = False,
+) -> Optional[List[str]]:
+    """Refresh one Antigravity endpoint's catalog cache from the subscription.
+
+    Loads the ``ModelEndpoint`` row, resolves the provider credentials, fetches
+    ``fetchAvailableModels``, and persists the model list into
+    ``cached_models`` when it changed. Successes schedule the next attempt
+    ``_CATALOG_SYNC_TTL_SECONDS`` ahead; errors back off for
+    ``_CATALOG_SYNC_ERROR_BACKOFF_SECONDS``. Never raises: any failure is
+    swallowed so callers (typically background threads) stay safe.
+    """
+    ep_id = str(endpoint_id or "").strip()
+    if not ep_id:
+        return None
+
+    if not force:
+        with _catalog_sync_lock:
+            next_allowed = _catalog_sync_next.get(ep_id, 0.0)
+        if time.monotonic() < next_allowed:
+            return None
+
+    try:
+        from core.database import ModelEndpoint, SessionLocal
+        from src.antigravity_subscription import (
+            fetch_available_models,
+            is_antigravity_subscription_base,
+            resolve_runtime_credentials,
+        )
+
+        db = SessionLocal()
+        try:
+            ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first()
+            if (
+                ep is None
+                or not ep.is_enabled
+                or not str(ep.provider_auth_id or "").strip()
+                or not is_antigravity_subscription_base(ep.base_url or "")
+            ):
+                return None
+            creds = resolve_runtime_credentials(ep.provider_auth_id, owner)
+            models = fetch_available_models(creds["api_key"])
+            if models:
+                try:
+                    existing = json.loads(ep.cached_models or "[]")
+                except (TypeError, ValueError):
+                    existing = []
+                if models != existing:
+                    ep.cached_models = json.dumps(models)
+                    db.commit()
+            with _catalog_sync_lock:
+                _catalog_sync_next[ep_id] = (
+                    time.monotonic() + _CATALOG_SYNC_TTL_SECONDS
+                )
+            return models or None
+        finally:
+            db.close()
+    except Exception:
+        with _catalog_sync_lock:
+            _catalog_sync_next[ep_id] = (
+                time.monotonic() + _CATALOG_SYNC_ERROR_BACKOFF_SECONDS
+            )
+        return None
+
+
+def schedule_antigravity_catalog_refresh(
+    endpoint_id: str,
+    owner: Optional[str] = None,
+) -> bool:
+    """Spawn a daemon thread to refresh one endpoint's catalog when due.
+
+    Returns ``True`` only when a background refresh was actually started.
+    Under pytest this always returns ``False`` without spawning anything, so
+    unit-test runs never grow background DB threads.
+    """
+    ep_id = str(endpoint_id or "").strip()
+    if not ep_id:
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+
+    with _catalog_sync_lock:
+        next_allowed = _catalog_sync_next.get(ep_id, 0.0)
+        if time.monotonic() < next_allowed:
+            return False
+        if ep_id in _catalog_sync_inflight:
+            return False
+        _catalog_sync_inflight.add(ep_id)
+
+    def _run() -> None:
+        try:
+            refresh_antigravity_endpoint_models(ep_id, owner)
+        finally:
+            with _catalog_sync_lock:
+                _catalog_sync_inflight.discard(ep_id)
+
+    thread = threading.Thread(
+        target=_run,
+        name=f"antigravity-catalog-refresh-{ep_id}",
+        daemon=True,
+    )
+    thread.start()
+    return True

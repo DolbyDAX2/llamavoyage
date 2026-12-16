@@ -1363,3 +1363,101 @@ def test_resolve_effective_context_uses_antigravity_catalog_window():
     finally:
         ag.ANTIGRAVITY_MODEL_CATALOG_CACHE.clear()
         context_resolution.clear_probe_cache()
+
+
+# ---------------------------------------------------------------------------
+# Periodic endpoint catalog refresh (src.antigravity_releases)
+# ---------------------------------------------------------------------------
+
+
+def test_refresh_endpoint_models_persists_new_catalog_and_caches_24h_ttl(tmp_path, monkeypatch):
+    """A successful refresh rewrites cached_models and arms the 24 h TTL;
+    a second call inside the TTL is a no-op that touches no credentials."""
+    import core.database as database
+
+    import src.antigravity_releases as ag_rel
+
+    ledger = {"creds": 0, "models": 0}
+
+    def fake_creds(auth_id, owner=None, **kwargs):
+        ledger["creds"] += 1
+        return {"api_key": "token-" + auth_id}
+
+    def fake_models(access_token, timeout=12.0):
+        ledger["models"] += 1
+        return ["gemini-3-pro", "claude-sonnet-4.5"]
+
+    monkeypatch.setattr(ag, "resolve_runtime_credentials", fake_creds)
+    monkeypatch.setattr(ag, "fetch_available_models", fake_models)
+    ag_rel.clear_catalog_refresh_cache()
+
+    with disposable_database(tmp_path) as factory:
+        monkeypatch.setattr(database, "SessionLocal", factory)
+        db = factory()
+        db.add(
+            ModelEndpoint(
+                id="ag-catalog-ep",
+                name="Antigravity Subscription",
+                base_url=_AG_BASE,
+                provider_auth_id="auth-1",
+                cached_models="[]",
+            )
+        )
+        db.commit()
+        db.close()
+
+        before = time.monotonic()
+        result = ag_rel.refresh_antigravity_endpoint_models("ag-catalog-ep")
+        after = time.monotonic()
+        assert result == ["gemini-3-pro", "claude-sonnet-4.5"]
+        assert ledger == {"creds": 1, "models": 1}
+
+        db = factory()
+        ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == "ag-catalog-ep").one()
+        assert json.loads(ep.cached_models) == ["gemini-3-pro", "claude-sonnet-4.5"]
+        db.close()
+
+        next_allowed = ag_rel._catalog_sync_next["ag-catalog-ep"]
+        assert before + 86300 < next_allowed <= after + ag_rel._CATALOG_SYNC_TTL_SECONDS
+
+        # Inside the TTL: skipped without re-resolving credentials or fetching.
+        assert ag_rel.refresh_antigravity_endpoint_models("ag-catalog-ep") is None
+        assert ledger == {"creds": 1, "models": 1}
+
+
+def test_refresh_endpoint_models_backs_off_on_errors_without_raising(tmp_path, monkeypatch):
+    """Credential/catalog failures swallow the exception, return None, and
+    arm the short error backoff instead of the 24 h success TTL."""
+    import core.database as database
+
+    import src.antigravity_releases as ag_rel
+
+    def exploding_creds(auth_id, owner=None, **kwargs):
+        raise RuntimeError("oauth exploded")
+
+    monkeypatch.setattr(ag, "resolve_runtime_credentials", exploding_creds)
+    ag_rel.clear_catalog_refresh_cache()
+
+    with disposable_database(tmp_path) as factory:
+        monkeypatch.setattr(database, "SessionLocal", factory)
+        db = factory()
+        db.add(
+            ModelEndpoint(
+                id="ag-catalog-ep-broken",
+                name="Antigravity Subscription",
+                base_url=_AG_BASE,
+                provider_auth_id="auth-2",
+            )
+        )
+        db.commit()
+        db.close()
+
+        before = time.monotonic()
+        result = ag_rel.refresh_antigravity_endpoint_models("ag-catalog-ep-broken")
+        after = time.monotonic()
+        assert result is None
+
+        next_allowed = ag_rel._catalog_sync_next["ag-catalog-ep-broken"]
+        assert before + 1700 < next_allowed <= after + ag_rel._CATALOG_SYNC_ERROR_BACKOFF_SECONDS
+        # Short error backoff, decisively not the 24 h success TTL.
+        assert next_allowed - before < ag_rel._CATALOG_SYNC_TTL_SECONDS / 2

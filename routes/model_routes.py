@@ -1874,6 +1874,9 @@ def setup_model_routes(model_discovery):
             chat_url = build_chat_url(base)
             kind = _effective_endpoint_kind(ep, base)
             category = _classify_endpoint(base, kind)
+            if provider == "antigravity-subscription" and getattr(ep, "provider_auth_id", None):
+                from src.antigravity_releases import schedule_antigravity_catalog_refresh
+                schedule_antigravity_catalog_refresh(ep.id, getattr(ep, "owner", None))
             model_ids, pinned = _picker_models_for_endpoint(ep, base, kind)
 
             if model_ids:

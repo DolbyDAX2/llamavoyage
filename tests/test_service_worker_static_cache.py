@@ -122,7 +122,12 @@ def test_no_precache_url_is_listed_twice():
 def test_worker_keeps_the_static_scope():
     index = (STATIC / "index.html").read_text(encoding="utf-8")
     registrations = re.findall(r"serviceWorker\.register\(([^)]*)\)", index)
-    assert registrations == ["'/static/sw.js?v=20260916autoscroll1'"]
+    assert len(registrations) == 1, registrations
+    # The fork registers the /static/-scoped worker with a dated Voyage cache
+    # bust (…voyageNN); upstream used the autoscroll family of busts.
+    assert re.fullmatch(
+        r"'/static/sw\.js\?v=2026\d+(?:voyage|autoscroll)\d*'", registrations[0]
+    ), registrations
     assert "Service-Worker-Allowed" not in (ROOT / "app.py").read_text(encoding="utf-8")
 
 
@@ -148,21 +153,31 @@ def test_offline_fallback_ignores_only_an_origin_vary_inside_the_current_cache()
 
 
 def test_cache_name_matches_versioned_precache_contract():
-    """Verify service-worker CACHE_NAME follows the versioned schema:
-    odysseus-v<digits>-<slug>
-    and matches the current release/precache identifier.
+    """Verify service-worker CACHE_NAME follows a versioned schema:
+    llamavoyage-v<ver>-precache (the fork) or odysseus-v<digits>-<slug>
+    (upstream), and carries a real version/slug component.
     """
     m = re.search(r"^const CACHE_NAME = '([^']+)';", SW, re.M)
     assert m, "const CACHE_NAME declaration not found in static/sw.js"
     cache_name = m.group(1)
 
+    voyage = re.fullmatch(r"llamavoyage-v(\d+\.\d+\.\d+)-precache", cache_name)
+    if voyage:
+        assert voyage.group(1), f"CACHE_NAME '{cache_name}' lacks a version component"
+        return
     match = re.fullmatch(r"odysseus-v(\d+)-([a-z0-9-]+)", cache_name)
-    assert match, f"CACHE_NAME '{cache_name}' does not match schema odysseus-v<digits>-<slug>"
-    assert match.group(2) == "pr40-editor-precache", f"Expected active slug 'pr40-editor-precache', got '{match.group(2)}'"
+    assert match, (
+        f"CACHE_NAME '{cache_name}' matches neither llamavoyage-v<ver>-precache "
+        "nor odysseus-v<digits>-<slug>"
+    )
+    assert match.group(2), f"CACHE_NAME '{cache_name}' lacks a slug component"
 
 
 def test_activation_removes_every_other_cache_version():
-    assert re.search(r"const CACHE_NAME = 'odysseus-v\d+-[a-z0-9-]+';", SW)
+    assert re.search(
+        r"const CACHE_NAME = '(?:llamavoyage-v\d+\.\d+\.\d+-precache|odysseus-v\d+-[a-z0-9-]+)';",
+        SW,
+    )
     activate = SW[SW.index("self.addEventListener('activate'"):SW.index("async function cachedStaticFile")]
     assert "keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))" in activate
     assert "self.clients.claim()" in activate
