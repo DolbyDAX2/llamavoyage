@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME when the precache list, precached assets or SW logic changes.
-const CACHE_NAME = 'llamavoyage-v1.1.10-precache';
+const CACHE_NAME = 'llamavoyage-v1.1.11-precache';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -224,7 +224,7 @@ const PRECACHE = [
   '/static/js/settings/visionModel.js',
   '/static/js/settings/writingStyle.js',
   '/static/js/foregroundFallbackSettings.js',
-  '/static/js/admin.js?v=20261028notesfixes',
+  '/static/js/admin.js?v=20261217antigravity1',
   '/static/js/chatgptSubscriptionUsage.js',
   '/static/js/init.js?v=20260829chatstyle12',
   '/static/js/slashCommands.js?v=20260921chatgptusage1',

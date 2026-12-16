@@ -1472,6 +1472,13 @@ async function loadEndpoints() {
           const _loadingHtml = (label) => `<span style="opacity:0.55;font-size:11px;display:inline-flex;align-items:center;gap:8px;">${esc(label)}</span>`;
           const renderModels = (models, warning = '') => {
             const sortedModels = sortModelObjects(models);
+            // Antigravity accounts expose one entry per thinking tier
+            // (e.g. gemini-4-hydrogen-low/-medium/-high/-xhigh plus -tiered-
+            // variants). Collapse those families into a single admin row so
+            // the panel stays compact; every other endpoint renders 1:1.
+            const adminModels = (ep && isAntigravitySubscriptionEndpoint(ep))
+              ? _groupAntigravityAdminModels(sortedModels)
+              : sortedModels;
             const usesPinnedPicker = sortedModels.some(m => !!m.picker_requires_pinning);
             panel.dataset.pickerMode = usesPinnedPicker ? 'pinned' : 'hidden';
             const warningHtml = warning ? `<div class="admin-error" style="font-size:11px;margin:6px 0;">${esc(warning)}</div>` : '';
@@ -1513,19 +1520,20 @@ async function loadEndpoints() {
                 <a href="#" data-ep-select-all="${epId}">All</a>
                 <a href="#" data-ep-select-none="${epId}">None</a>
               </span>
-            </div>${warningHtml}${showSearch ? `<input type="search" class="mcp-tools-search" placeholder="Search ${sortedModels.length} models..." data-ep-search="${epId}">` : ''}<div class="mcp-tools-list">` + sortedModels.map(m => {
+            </div>${warningHtml}${showSearch ? `<input type="search" class="mcp-tools-search" placeholder="Search ${adminModels.length} models..." data-ep-search="${epId}">` : ''}<div class="mcp-tools-list">` + adminModels.map(m => {
               const mode = ['none', 'compact', 'full', 'spec'].includes(String(m.tool_mode || '').toLowerCase())
                 ? String(m.tool_mode).toLowerCase()
                 : '';
-              return `<div title="${esc(m.id)}" data-ep-model-row data-search="${esc((m.display + ' ' + m.id).toLowerCase())}" class="adm-model-row">
+              const memberIds = (m.memberIds && m.memberIds.length) ? m.memberIds : [m.id];
+              return `<div title="${esc(m.title || m.id)}" data-ep-model-row data-search="${esc((m.display + ' ' + memberIds.join(' ')).toLowerCase())}" class="adm-model-row">
                 <label class="adm-model-label">
-                  <input type="checkbox" class="adm-cb-hidden" data-ep-model-id="${esc(m.id)}" ${(usesPinnedPicker ? m.is_pinned : !m.is_hidden) ? 'checked' : ''}>
+                  <input type="checkbox" class="adm-cb-hidden" data-ep-model-id="${esc(m.id)}" data-ep-model-ids="${esc(memberIds.join(','))}" ${(usesPinnedPicker ? m.is_pinned : !m.is_hidden) ? 'checked' : ''}>
                   <span class="adm-check-dot" aria-hidden="true"></span>
                   <span class="adm-model-name">${esc(m.display)}</span>
                 </label>
                 <div class="adm-model-tools-col">
                   <span class="adm-model-tools-label" title="Select the tool schema profile for this model">Tools</span>
-                  <select class="adm-model-tool-mode admin-tools-select" data-ep-model-id="${esc(m.id)}" data-original-tool-mode="${esc(m.tool_mode || '')}" data-tool-mode-touched="0" title="Auto uses Odysseus compact for Odysseus/Ajax names and Regular tools for every other model">
+                  <select class="adm-model-tool-mode admin-tools-select" data-ep-model-id="${esc(m.id)}" data-ep-model-ids="${esc(memberIds.join(','))}" data-original-tool-mode="${esc(m.tool_mode || '')}" data-tool-mode-touched="0" title="Auto uses Odysseus compact for Odysseus/Ajax names and Regular tools for every other model">
                     <option value="" ${mode === '' ? 'selected' : ''}>Auto</option>
                     <option value="full" ${mode === 'full' ? 'selected' : ''}>Regular tools</option>
                     <option value="compact" ${mode === 'compact' ? 'selected' : ''}>Ajax Compact</option>
@@ -1592,24 +1600,88 @@ async function loadEndpoints() {
   return true;
 }
 
+// Collapse Antigravity thinking-tier families into one admin row. Models
+// like gemini-4-hydrogen-low/-medium/-high/-xhigh (and their -tiered-*
+// variants) share a base name; when >= 2 variants share that base they are
+// merged into a single family row whose memberIds list every variant.
+// Singletons (any other endpoint's models, or lone tier variants) keep
+// memberIds: [m.id] so downstream save logic stays uniform.
+function _groupAntigravityAdminModels(sortedModels) {
+  const tierRe = /^(.*?)(?:-tiered)?-(low|medium|high|xhigh)$/i;
+  const tierOrder = ['low', 'medium', 'high', 'xhigh'];
+  const families = new Map(); // base -> { members: [], emitted: false }
+  const rows = [];
+  (sortedModels || []).forEach(m => {
+    const match = tierRe.exec(String(m.id || ''));
+    if (!match) {
+      rows.push(Object.assign({}, m, { memberIds: [m.id] }));
+      return;
+    }
+    const base = match[1];
+    let family = families.get(base);
+    if (!family) {
+      family = { members: [] };
+      families.set(base, family);
+    }
+    family.members.push(Object.assign({}, m, { _tier: match[2].toLowerCase() }));
+  });
+  const out = [];
+  (sortedModels || []).forEach(m => {
+    const match = tierRe.exec(String(m.id || ''));
+    if (!match) { out.push(rows.shift()); return; }
+    const family = families.get(match[1]);
+    if (family.members.length < 2 || family.emitted) {
+      // Lone tier variant (or a variant already covered by its family row).
+      if (family.members.length < 2) {
+        out.push(Object.assign({}, m, { memberIds: [m.id] }));
+      }
+      return;
+    }
+    family.emitted = true;
+    const base = match[1];
+    const first = family.members[0];
+    const tiers = tierOrder.filter(t => family.members.some(x => x._tier === t));
+    const toolMode = family.members
+      .map(x => String(x.tool_mode || '').toLowerCase())
+      .find(Boolean) || '';
+    const familyRow = Object.assign({}, first, {
+      id: base,
+      display: base,
+      title: `${base} (${tiers.join(', ')})`,
+      memberIds: family.members.map(x => x.id),
+      is_hidden: !family.members.some(x => !x.is_hidden),
+      is_pinned: family.members.some(x => !!x.is_pinned),
+      tool_mode: toolMode,
+      picker_requires_pinning: family.members.some(x => !!x.picker_requires_pinning),
+    });
+    delete familyRow._tier;
+    out.push(familyRow);
+  });
+  return out;
+}
+
 async function _saveEpModelState(epId, panel) {
   const hidden = [];
   const pinned = [];
   const modelToolModes = {};
   const usesPinnedPicker = panel && panel.dataset && panel.dataset.pickerMode === 'pinned';
+  const _memberIds = ds => String(ds.epModelIds || ds.epModelId || '').split(',').filter(Boolean);
+  let total = 0;
   panel.querySelectorAll('input.adm-cb-hidden[type=checkbox]').forEach(cb => {
-    if (cb.checked) pinned.push(cb.dataset.epModelId);
-    else hidden.push(cb.dataset.epModelId);
+    const ids = _memberIds(cb.dataset);
+    total += ids.length;
+    if (cb.checked) pinned.push(...ids);
+    else hidden.push(...ids);
   });
   panel.querySelectorAll('.adm-model-tool-mode').forEach(sel => {
-    const modelId = sel.dataset.epModelId || '';
+    const ids = _memberIds(sel.dataset);
     const value = String(sel.value || '').toLowerCase();
     const original = String(sel.dataset.originalToolMode || '').toLowerCase();
-    if (modelId && (sel.dataset.toolModeTouched === '1' || original)) {
-      modelToolModes[modelId] = ['none', 'compact', 'full', 'spec'].includes(value) ? value : '';
+    if (ids.length && (sel.dataset.toolModeTouched === '1' || original)) {
+      const mode = ['none', 'compact', 'full', 'spec'].includes(value) ? value : '';
+      ids.forEach(id => { modelToolModes[id] = mode; });
     }
   });
-  const total = panel.querySelectorAll('input.adm-cb-hidden[type=checkbox]').length;
   const enabled = usesPinnedPicker ? pinned.length : total - hidden.length;
   const body = usesPinnedPicker ? { pinned_models: pinned } : { hidden };
   if (Object.keys(modelToolModes).length) body.model_tool_modes = modelToolModes;
