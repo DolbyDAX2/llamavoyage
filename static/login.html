@@ -43,7 +43,18 @@
   var THEME_DEFAULT_INTENSITY = { midnight:0.5, terminal:0.8, organs:0.65 };
   try {
     var t = JSON.parse(localStorage.getItem('odysseus-theme'));
-    var s = document.documentElement.style;
+    var root = document.documentElement;
+    if (t && t.name === 'dark') {
+      t = Object.assign({}, t, {
+        name: 'voyage',
+        colors: { bg:'#0d0e15', fg:'#e2e4ed', panel:'#141622', border:'#23263b', red:'#7c5cf6' }
+      });
+    }
+    var name = (t && t.name) || '';
+    var isBrand = !name || name === 'voyage' || name === 'light';
+    root.dataset.voyageCustom = isBrand ? 'brand' : 'preset';
+    root.dataset.voyageScheme = name === 'light' ? 'light' : 'dark';
+    var s = root.style;
     if (t && t.colors) {
       var c = t.colors;
       // Base palette
@@ -75,13 +86,6 @@
       };
       for (var k in ADV) { if (a[k]) s.setProperty(ADV[k], a[k]); }
     }
-    // Background effect — pick ONE at random from the main app's 8
-    // patterns each load (matches the old login behavior, but uses the
-    // same effect implementations the main theme system exposes so the
-    // login feels consistent with the rest of the app). Per-theme
-    // bgEffectColor/Intensity defaults still apply so the random
-    // pattern picks up theme-appropriate tinting.
-    var name = (t && t.name) || '';
     // perlin-flow excluded — too visually intense for a login screen.
     var PATTERNS = ['dots','synapse','rain','constellations','petals','sparkles','embers'];
     var pattern = PATTERNS[Math.floor(Math.random() * PATTERNS.length)];
@@ -111,8 +115,8 @@
      localStorage — renders the login page in the same palette as the rest
      of the app instead of a different greys+offwhite scheme. */
   :root {
-    --bg: #282c34; --fg: #9cdef2; --panel: #111; --border: #355a66;
-    --red: #e06c75; --green: #50fa7b;
+    --bg: #0d0e15; --fg: #e2e4ed; --panel: #141622; --border: #23263b;
+    --red: #7c5cf6; --green: #50fa7b;
     --bg-effect-intensity: 1;
   }
   /* Background patterns — mirrors the main app "Background Patterns" styles

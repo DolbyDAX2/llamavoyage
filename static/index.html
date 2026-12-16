@@ -19,8 +19,19 @@
   (function(){
     try {
       var t = JSON.parse(localStorage.getItem('odysseus-theme'));
+      var root = document.documentElement;
+      if (t && t.name === 'dark') {
+        t = Object.assign({}, t, {
+          name: 'voyage',
+          colors: { bg:'#0d0e15', fg:'#e2e4ed', panel:'#141622', border:'#23263b', red:'#7c5cf6' }
+        });
+      }
+      var tName = (t && t.name) || '';
+      var isBrand = !tName || tName === 'voyage' || tName === 'light';
+      root.dataset.voyageCustom = isBrand ? 'brand' : 'preset';
+      root.dataset.voyageScheme = tName === 'light' ? 'light' : 'dark';
+      var s = root.style;
       if (t && t.colors) {
-        var s = document.documentElement.style;
         var c = t.colors;
         s.setProperty('--bg', c.bg);
         s.setProperty('--fg', c.fg);
@@ -56,8 +67,9 @@
           function th(v){return Math.round(v*255).toString(16).padStart(2,'0')}
           return'#'+th(f(0))+th(f(8))+th(f(4));
         }
-        var fH=h2hsl(c.fg),bH=h2hsl(c.bg),rH=h2hsl(c.red||'#e06c75');
+        var fH=h2hsl(c.fg),bH=h2hsl(c.bg),rH=h2hsl(c.red||'#7c5cf6');
         var dk=bH[2]<50;
+        root.dataset.voyageScheme = dk ? 'dark' : 'light';
         s.setProperty('--hl-bg', hsl2h(bH[0],bH[1],dk?Math.max(bH[2]-4,0):Math.min(bH[2]+4,100)));
         s.setProperty('--hl-fg', c.fg);
         s.setProperty('--hl-keyword', hsl2h((rH[0]+280)%360,Math.min(rH[1]+10,80),dk?70:45));
@@ -2888,9 +2900,9 @@
 <script type="module" src="/static/js/settings.js?v=20260912writingstyle3"></script>
 <script type="module" src="/static/js/assistant.js?v=20260912firefoxjscleanup1"></script>
 <script type="module" src="/static/app.js?v=20261117settingssearch1"></script>  <!-- app.js must be LAST -->
-<script type="module" src="/static/js/voyage/index.js?v=1.1.0"></script>  <!-- Voyage Tier 2 enhancements (additive, post-app) -->
+<script type="module" src="/static/js/voyage/index.js?v=1.1.2"></script>  <!-- Voyage Tier 2 enhancements (additive, post-app) -->
   <script type="module" src="/static/js/init.js?v=20260829chatstyle12"></script>
 <script type="module" src="/static/js/a11y.js"></script>
-<script nonce="{{CSP_NONCE}}">if('serviceWorker' in navigator){navigator.serviceWorker.register('/static/sw.js?v=20261216voyage1').catch(()=>{});}</script>
+<script nonce="{{CSP_NONCE}}">if('serviceWorker' in navigator){navigator.serviceWorker.register('/static/sw.js?v=20261216voyage2').catch(()=>{});}</script>
 </body>
 </html>

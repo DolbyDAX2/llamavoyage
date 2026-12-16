@@ -5,7 +5,7 @@
 // individually guarded: a missing hook or a throwing module never breaks the
 // rest of the app (or upstream boot).
 
-import { initThemeBridge } from './themeBridge.js?v=1.1.0';
+import { initThemeBridge } from './themeBridge.js?v=1.1.2';
 import { initRailIndicator } from './railIndicator.js?v=1.1.0';
 import { initCommandPalette } from './commandPalette.js?v=1.1.0';
 import { initReplyEnhancer } from './replyEnhancer.js?v=1.1.0';

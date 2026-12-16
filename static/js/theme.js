@@ -12,7 +12,14 @@ import { toggle as restoreMinimizedModal } from './modalManager.js';
 import { showModal, hideModal } from './modalVisibility.js';
 
 export const THEMES = {
-  dark:       { bg:'#282c34', fg:'#9cdef2', panel:'#111111', border:'#355a66', red:'#e06c75' },
+  voyage:     { bg:'#0d0e15', fg:'#e2e4ed', panel:'#141622', border:'#23263b', red:'#7c5cf6',
+                advanced: { sendBtnBg: '#7c5cf6', sendBtnHover: '#6a4de0',
+                            userBubbleBg: '#1b1e31', aiBubbleBg: '#141622',
+                            inputBg: '#141622', inputBorder: '#23263b',
+                            bubbleBorder: '#23263b', sidebarBg: '#141622',
+                            brandColor: '#7c5cf6', brandMixTo: '#e2e4ed',
+                            hamburgerColor: '#e2e4ed', toggleActive: '#7c5cf6' } },
+  odysseus:   { bg:'#282c34', fg:'#9cdef2', panel:'#111111', border:'#355a66', red:'#e06c75' },
   light:      { bg:'#f3f5f7', fg:'#26313a', panel:'#ffffff', border:'#cbd3da', red:'#b34d5c' },
   midnight:   { bg:'#0d1117', fg:'#c9d1d9', panel:'#161b22', border:'#30363d', red:'#f85149' },
   // Spicy / fun themes
@@ -36,8 +43,14 @@ export const THEMES = {
   monolith:   { bg:'#202020', fg:'#d8d8d2', panel:'#121212', border:'#50504b', red:'#b6e05c' },
   yoyo:       { bg:'#211f23', fg:'#dfdbd7', panel:'#141415', border:'#3e5146', red:'#e09d6c' },
 };
+// Keep non-enumerable `dark` alias for legacy tests/tools while hiding the duplicate swatch in the UI grid.
+Object.defineProperty(THEMES, 'dark', {
+  value: THEMES.odysseus,
+  enumerable: false,
+  configurable: true,
+});
 
-const DEFAULT_THEME = 'dark';
+const DEFAULT_THEME = 'voyage';
 const THEME_DISPLAY_NAMES = { ocean: 'starfield' };
 const LS_KEY = 'odysseus-theme';
 const CUSTOM_THEMES_KEY = 'odysseus-custom-themes';
@@ -60,6 +73,8 @@ const MAX_CUSTOM_THEMES = 8;
 
 // Default background patterns for built-in themes
 const THEME_DEFAULT_PATTERN = {
+  voyage:     'none',
+  odysseus:   'none',
   dark:       'none',
   light:      'dots',
   midnight:   'rain',
@@ -576,6 +591,11 @@ window.addEventListener('memory-visual-state', (event) => {
 
 export function getSaved() {
   const obj = Storage.getJSON(LS_KEY, null);
+  // Migrate legacy implicit 'dark' placeholder to LlamaVoyage's default 'voyage' theme
+  if (obj && obj.name === 'dark') {
+    obj.name = 'voyage';
+    obj.colors = { ...THEMES.voyage };
+  }
   // Migration: 'chatgpt' preset was renamed to 'gpt'
   if (obj && obj.name === 'chatgpt') obj.name = 'gpt';
   // Migration: 'sakura' preset was renamed to 'ume'
@@ -671,9 +691,7 @@ export function initThemeUI() {
   // e.g. editing Chat Bubble Border turned Sidebar Bg pure black.
   try {
     const saved = getSaved();
-    if (saved && saved.colors) {
-      syncAdvancedPickers(saved.colors);
-    }
+    syncAdvancedPickers(saved && saved.colors ? saved.colors : THEMES[DEFAULT_THEME]);
   } catch (e) { console.warn('syncAdvancedPickers on init failed', e); }
   // Wire up theme tabs (Themes / Customize)
   const themeTabs = document.getElementById('theme-tabs');
@@ -779,7 +797,7 @@ export function initThemeUI() {
         <span style="background:${c.fg}"></span>
         <span style="background:${c.red}"></span>
       </div>
-      ${name === 'dark' ? 'original' : (name === 'gpt' ? 'GPT' : (THEME_DISPLAY_NAMES[name] || name))}
+      ${name === 'gpt' ? 'GPT' : (THEME_DISPLAY_NAMES[name] || name)}
     </div>
   `).join('');
 
@@ -1114,8 +1132,8 @@ export function initThemeUI() {
       if (ds) ds.value = DEFAULT_DENSITY;
       if (ps) ps.value = 'none';
       grid.querySelectorAll('.theme-swatch').forEach(s => s.classList.remove('active'));
-      const darkSwatch = grid.querySelector('[data-theme="dark"]');
-      if (darkSwatch) darkSwatch.classList.add('active');
+      const defaultSwatch = grid.querySelector(`[data-theme="${DEFAULT_THEME}"]`);
+      if (defaultSwatch) defaultSwatch.classList.add('active');
     });
   }
 
@@ -2442,6 +2460,10 @@ async function _initWithSync() {
   if (!getSaved()) {
     const serverTheme = await _loadFromServer();
     if (serverTheme && serverTheme.colors) {
+      if (serverTheme.name === 'dark') {
+        serverTheme.name = 'voyage';
+        serverTheme.colors = { ...THEMES.voyage };
+      }
       if (serverTheme.name === 'sakura') serverTheme.name = 'ume';
       const replacement = { paper: 'monolith', copper: 'arcade', lavender: 'porcelain' };
       if (replacement[serverTheme.name] && THEMES[replacement[serverTheme.name]]) {

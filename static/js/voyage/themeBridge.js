@@ -106,7 +106,7 @@ export function initThemeBridge() {
     const bgRgb = parseColorToRgb(getComputedStyle(root).getPropertyValue('--bg'));
     const scheme = bgRgb && lightnessPercent(bgRgb) >= 50 ? 'light' : 'dark';
     const name = readThemeName();
-    const custom = (!name || name === 'dark' || name === 'light') ? 'brand' : 'preset';
+    const custom = (!name || name === 'voyage' || name === 'dark' || name === 'light') ? 'brand' : 'preset';
 
     // Only mutate when the value actually changes — the style observer below
     // re-runs apply(), so blind writes would create an observer loop.

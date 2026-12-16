@@ -1693,7 +1693,7 @@ def _parse_explicit_theme_change_request(text: str) -> Optional[tuple[str, str]]
         value,
     )
     presets = (
-        "dark|light|midnight|paper|cyberpunk|retrowave|forest|ocean|ume|"
+        "voyage|odysseus|dark|light|midnight|paper|cyberpunk|retrowave|forest|ocean|ume|"
         "copper|terminal|organs|lavender|gpt|claude|cute"
     )
     match = re.fullmatch(

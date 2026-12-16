@@ -1,7 +1,7 @@
 """Normalize the small theme palette without discarding explicit choices."""
 import re
 
-THEME_PRESETS = ('dark', 'light', 'midnight', 'cyberpunk', 'retrowave', 'forest',
+THEME_PRESETS = ('voyage', 'odysseus', 'dark', 'light', 'midnight', 'cyberpunk', 'retrowave', 'forest',
                  'ocean', 'ume', 'terminal', 'organs', 'gpt', 'claude', 'cute',
                  'eclipse', 'porcelain', 'arcade', 'blueprint', 'monolith', 'yoyo')
 
