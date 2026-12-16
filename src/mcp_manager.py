@@ -11,14 +11,16 @@ import os
 import re
 import asyncio 
 import contextlib
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from src.database import McpServer, SessionLocal
 
-from src.runtime_paths import get_app_root
+from src.runtime_paths import get_app_root, get_default_data_dir
 
 logger = logging.getLogger(__name__)
 
 BROWSER_MCP_SERVER_ID = "builtin_browser"
+_BUILTIN_CATALOG_PATH = Path(__file__).resolve().with_name("builtin_mcp_catalog.json")
 
 
 def browser_mcp_call_timeout() -> float:
@@ -29,6 +31,78 @@ def browser_mcp_call_timeout() -> float:
     except ValueError:
         return 90.0
     return value if value > 0 else 90.0
+
+
+def builtin_mcp_start_timeout() -> float:
+    """Upper bound for lazily starting a built-in MCP server, in seconds."""
+    try:
+        value = float(os.environ.get("ODYSSEUS_BUILTIN_MCP_START_TIMEOUT_S", "60"))
+    except ValueError:
+        return 60.0
+    return value if value > 0 else 60.0
+
+
+def builtin_mcp_idle_ttl() -> float:
+    """Idle seconds before an on-demand built-in MCP server returns to standby (<=0 disables)."""
+    try:
+        return float(os.environ.get("ODYSSEUS_BUILTIN_MCP_IDLE_TTL_S", "300"))
+    except ValueError:
+        return 300.0
+
+
+def _builtin_schemas_cache_path() -> Path:
+    data_dir = os.environ.get("ODYSSEUS_DATA_DIR", "").strip() or get_default_data_dir()
+    return Path(data_dir) / "local" / "builtin_mcp_schemas.json"
+
+
+def _serialize_tool_for_catalog(tool: Dict[str, Any]) -> Dict[str, Any]:
+    entry: Dict[str, Any] = {
+        "name": tool["name"],
+        "description": tool.get("description") or "",
+        "input_schema": tool.get("input_schema") or {},
+    }
+    ann = tool.get("annotations")
+    if ann is not None:
+        if hasattr(ann, "model_dump"):
+            ann = ann.model_dump(exclude_none=True)
+        if isinstance(ann, dict) and ann:
+            entry["annotations"] = ann
+    return entry
+
+
+def _load_builtin_tool_catalog(server_id: str) -> List[Dict[str, Any]]:
+    """Load persisted or bundled tool schemas for a standby built-in MCP server."""
+    for path in (_builtin_schemas_cache_path(), _BUILTIN_CATALOG_PATH):
+        try:
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                rows = data.get(server_id)
+                if isinstance(rows, list):
+                    return [dict(r) for r in rows if isinstance(r, dict) and r.get("name")]
+        except Exception as exc:
+            logger.debug("Ignoring unreadable built-in schema catalog %s: %s", path, exc)
+    return []
+
+
+def _persist_builtin_tool_catalog(server_id: str, tools: List[Dict[str, Any]]) -> None:
+    """Cache live discovered schemas for future on-demand boots."""
+    cache_path = _builtin_schemas_cache_path()
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        existing: Dict[str, Any] = {}
+        if cache_path.is_file():
+            try:
+                loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except Exception:
+                existing = {}
+        existing[server_id] = [_serialize_tool_for_catalog(t) for t in tools]
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+        os.replace(tmp, cache_path)
+    except Exception as exc:
+        logger.debug("Could not persist built-in schema cache for %s: %s", server_id, exc)
 
 def _format_mcp_connection_error(name: str, command: str = "", args: Optional[List[str]] = None, error: Exception = None) -> str:
     """Return a user-actionable MCP connection error message."""
@@ -163,6 +237,12 @@ class McpManager:
         # entered it. AnyIO cancel scopes must be exited by that same task.
         self._owner_shutdown_events: Dict[str, asyncio.Event] = {}
         self._owner_tasks: Dict[str, asyncio.Task] = {}
+        # On-demand built-in MCP standby specs and lifecycle coordination
+        self._builtin_launchers: Dict[str, Dict[str, Any]] = {}
+        self._standby_incarnations: Dict[str, Tuple[Any, str]] = {}
+        self._connect_locks: Dict[str, asyncio.Lock] = {}
+        self._idle_reaper_tasks: Dict[str, asyncio.Task] = {}
+        self._inflight_calls: Dict[str, int] = {}
         # Tracking updates to tools/connections for RAG indexing / prompt cache
         self._generation = 0
         # Identity of the actual connection, not a PID or lifecycle contract.
@@ -281,6 +361,8 @@ class McpManager:
                     "tool_count": len(tools),
                     "identity": identity,
                 }
+                if self.is_builtin(server_id):
+                    _persist_builtin_tool_catalog(server_id, tools)
 
                 registered = True
 
@@ -449,6 +531,9 @@ class McpManager:
 
     async def disconnect_server(self, server_id: str):
         """Disconnect from an MCP server."""
+        reaper = self._idle_reaper_tasks.pop(server_id, None)
+        if reaper is not None and not reaper.done() and reaper is not asyncio.current_task():
+            reaper.cancel()
         # Cancel any in-flight HTTP/OAuth background connect so it stops
         # publishing status for a server that may be getting deleted.
         task = self._connect_tasks.pop(server_id, None)
@@ -512,6 +597,11 @@ class McpManager:
 
     async def disconnect_all(self):
         """Disconnect from all MCP servers."""
+        for sid, reaper in list(self._idle_reaper_tasks.items()):
+            if reaper is not None and not reaper.done():
+                reaper.cancel()
+        self._idle_reaper_tasks.clear()
+        self._standby_incarnations.clear()
         ids = list(self._sessions.keys())
         for sid in ids:
             await self.disconnect_server(sid)
@@ -607,11 +697,186 @@ class McpManager:
         qualified = f"mcp__{server_id}__{tool_name}"
         return self._dispatch_block_reason(server_id, tool_name, qualified) is not None
 
+    def register_standby_builtin(
+        self,
+        server_id: str,
+        name: str,
+        command: str,
+        args: List[str],
+        env: Optional[Dict[str, str]] = None,
+        *,
+        describe_env_identity: bool = False,
+        precheck: Optional[Any] = None,
+    ) -> None:
+        """Register a built-in stdio MCP server in zero-process standby mode."""
+        from uuid import uuid4
+        from src.agent_runtime.remote_resources import configuration_incarnation
+
+        pinned_env = dict(env or {})
+        pinned_args = list(args or [])
+        endpoint = (
+            f"stdio:{server_id}",
+            configuration_incarnation(("stdio", None, command, pinned_args, pinned_env)),
+        )
+        self._builtin_launchers[server_id] = {
+            "name": name,
+            "command": command,
+            "args": pinned_args,
+            "env": pinned_env,
+            "describe_env_identity": describe_env_identity,
+            "precheck": precheck,
+            "endpoint": endpoint,
+        }
+        self._resource_endpoints[server_id] = endpoint
+        if server_id == "memory":
+            self._resource_owners[server_id] = (
+                str(pinned_env.get("ODYSSEUS_MCP_MEMORY_OWNER") or "").strip()
+                or str(pinned_env.get("ODYSSEUS_MEMORY_OWNER") or "").strip()
+            )
+        self._standby_incarnations[server_id] = (endpoint, uuid4().hex)
+        tools = self._tools.get(server_id) or _load_builtin_tool_catalog(server_id)
+        if tools:
+            self._tools[server_id] = tools
+        self._connections[server_id] = {
+            "status": "standby",
+            "name": name,
+            "transport": "stdio",
+            "tool_count": len(tools),
+            "identity": "",
+        }
+        self._generation += 1
+
+    def _restore_standby(self, server_id: str) -> None:
+        launcher = self._builtin_launchers.get(server_id)
+        if not launcher or server_id in self._sessions:
+            return
+        self.register_standby_builtin(
+            server_id=server_id,
+            name=launcher["name"],
+            command=launcher["command"],
+            args=launcher["args"],
+            env=launcher["env"],
+            describe_env_identity=launcher["describe_env_identity"],
+            precheck=launcher["precheck"],
+        )
+
+    def _schedule_idle_reaper(self, server_id: str) -> None:
+        prev = self._idle_reaper_tasks.pop(server_id, None)
+        if prev is not None and not prev.done() and prev is not asyncio.current_task():
+            prev.cancel()
+        if server_id not in self._builtin_launchers:
+            return
+        ttl = builtin_mcp_idle_ttl()
+        if ttl <= 0:
+            return
+
+        async def _reap_when_idle():
+            try:
+                await asyncio.sleep(ttl)
+                if self._inflight_calls.get(server_id, 0) > 0:
+                    return
+                if server_id in self._sessions:
+                    logger.info("Returning idle built-in MCP server to standby: %s", server_id)
+                    await self.disconnect_server(server_id)
+                    self._restore_standby(server_id)
+            except asyncio.CancelledError:
+                pass
+
+        self._idle_reaper_tasks[server_id] = asyncio.create_task(_reap_when_idle())
+
+    async def ensure_builtin_connected(self, server_id: str) -> Tuple[bool, Optional[str]]:
+        """Lazily start an on-demand built-in MCP server with single-flight locking."""
+        if self._sessions.get(server_id):
+            self._schedule_idle_reaper(server_id)
+            return True, None
+        launcher = self._builtin_launchers.get(server_id)
+        if not launcher:
+            return False, f"MCP server not connected: {server_id}"
+
+        lock = self._connect_locks.setdefault(server_id, asyncio.Lock())
+        async with lock:
+            if self._sessions.get(server_id):
+                self._schedule_idle_reaper(server_id)
+                return True, None
+
+            precheck = launcher.get("precheck")
+            if callable(precheck):
+                err = await precheck()
+                if err:
+                    self._connections[server_id] = {
+                        "status": "error",
+                        "error": err,
+                        "name": launcher["name"],
+                    }
+                    return False, err
+
+            ready = asyncio.Event()
+            connect_result: Dict[str, Any] = {"ok": False}
+
+            async def _own_builtin():
+                try:
+                    ok = await self.connect_server(
+                        server_id=server_id,
+                        name=launcher["name"],
+                        transport="stdio",
+                        command=launcher["command"],
+                        args=launcher["args"],
+                        env=launcher["env"],
+                        describe_env_identity=launcher["describe_env_identity"],
+                    )
+                    connect_result["ok"] = bool(ok)
+                    ready.set()
+                    if ok:
+                        await self.hold_owned_connection(server_id)
+                except asyncio.CancelledError:
+                    connect_result["ok"] = False
+                    ready.set()
+                except BaseException as exc:
+                    connect_result["ok"] = False
+                    connect_result["error"] = f"{type(exc).__name__}: {exc}"
+                    ready.set()
+
+            owner_task = asyncio.create_task(_own_builtin())
+            timeout_s = builtin_mcp_start_timeout()
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=timeout_s)
+            except asyncio.TimeoutError:
+                owner_task.cancel()
+                await asyncio.gather(owner_task, return_exceptions=True)
+                msg = (
+                    f"Timed out starting built-in MCP server '{launcher['name']}' after {timeout_s:g}s. "
+                    "On slower disks/CPUs, increase ODYSSEUS_BUILTIN_MCP_START_TIMEOUT_S."
+                )
+                logger.warning(msg)
+                self._connections[server_id] = {
+                    "status": "timeout",
+                    "error": msg,
+                    "name": launcher["name"],
+                }
+                return False, msg
+
+            if connect_result.get("ok") and self._sessions.get(server_id):
+                self._schedule_idle_reaper(server_id)
+                return True, None
+
+            status_err = (self._connections.get(server_id) or {}).get("error")
+            err_msg = connect_result.get("error") or status_err or f"Failed to start {launcher['name']}"
+            if not owner_task.done():
+                owner_task.cancel()
+                await asyncio.gather(owner_task, return_exceptions=True)
+            return False, err_msg
+
     def _register_resource_connection(self, server_id, session):
         from uuid import uuid4
         endpoint = self._resource_endpoints.get(server_id)
         if endpoint:
-            self._resource_connections[server_id] = (endpoint, uuid4().hex, session,
+            standby = self._standby_incarnations.pop(server_id, None)
+            incarnation = (
+                standby[1]
+                if standby is not None and standby[0] == endpoint
+                else uuid4().hex
+            )
+            self._resource_connections[server_id] = (endpoint, incarnation, session,
                                                      self._resource_owners.get(server_id, ""))
 
     def resource_identity(self, qualified_name):
@@ -625,14 +890,21 @@ class McpManager:
         # store cannot acquire private read scope through discovery.
         if server == "rag" or (server == "memory" and not self._resource_owners.get(server)):
             return None
-        record = self._resource_connections.get(server)
-        if (not record or self._sessions.get(server) is not record[2]
-                or self._resource_endpoints.get(server) != record[0]
-                or self._resource_owners.get(server, "") != record[3]
-                or not any(row.get("name") == tool for row in self._tools.get(server, []))):
+        if not any(row.get("name") == tool for row in self._tools.get(server, [])):
             return None
-        return ExternalResource("mcp", record[0][0], server, qualified_name, record[1],
-                                owner=record[3])
+        record = self._resource_connections.get(server)
+        if (record and self._sessions.get(server) is record[2]
+                and self._resource_endpoints.get(server) == record[0]
+                and self._resource_owners.get(server, "") == record[3]):
+            return ExternalResource("mcp", record[0][0], server, qualified_name, record[1],
+                                    owner=record[3])
+        standby = self._standby_incarnations.get(server)
+        if (standby and server in self._builtin_launchers
+                and self._sessions.get(server) is None
+                and self._resource_endpoints.get(server) == standby[0]):
+            return ExternalResource("mcp", standby[0][0], server, qualified_name, standby[1],
+                                    owner=self._resource_owners.get(server, ""))
+        return None
 
     async def call_tool(self, qualified_name: str, arguments: Dict) -> Dict:
         """Call an MCP tool by its qualified name (mcp__{server_id}__{tool_name}).
@@ -652,6 +924,11 @@ class McpManager:
             return {"error": block_reason, "exit_code": 1}
 
         session = self._sessions.get(server_id)
+        if not session and server_id in self._builtin_launchers:
+            ok, err = await self.ensure_builtin_connected(server_id)
+            if not ok:
+                return {"error": err or f"MCP server unavailable: {server_id}", "exit_code": 1}
+            session = self._sessions.get(server_id)
         if not session:
             return {"error": f"MCP server not connected: {server_id}", "exit_code": 1}
 
@@ -661,6 +938,10 @@ class McpManager:
             return {"error": "MCP resource binding changed", "exit_code": 1,
                     "failure_kind": "resource_identity_denied"}
 
+        reaper = self._idle_reaper_tasks.pop(server_id, None)
+        if reaper is not None and not reaper.done():
+            reaper.cancel()
+        self._inflight_calls[server_id] = self._inflight_calls.get(server_id, 0) + 1
         try:
             if server_id == BROWSER_MCP_SERVER_ID:
                 # The shared Playwright browser must not hold a turn forever.
@@ -702,6 +983,10 @@ class McpManager:
             else:
                 logger.error(f"MCP tool call failed: {qualified_name}: {e}")
                 return {"error": str(e), "exit_code": 1}
+        finally:
+            self._inflight_calls[server_id] = max(0, self._inflight_calls.get(server_id, 1) - 1)
+            if self._inflight_calls[server_id] == 0 and self._sessions.get(server_id):
+                self._schedule_idle_reaper(server_id)
 
         return result
 
@@ -737,6 +1022,14 @@ class McpManager:
 
     async def _reconnect_builtin(self, server_id: str) -> bool:
         """Tear down and reconnect a crashed builtin MCP server."""
+        if server_id in self._builtin_launchers:
+            await self.disconnect_server(server_id)
+            self._standby_incarnations.pop(server_id, None)
+            ok, _err = await self.ensure_builtin_connected(server_id)
+            if ok:
+                logger.info("Reconnected builtin MCP server: %s", server_id)
+            return ok
+
         import sys
         from src.builtin_mcp import _BUILTIN_SERVERS, builtin_python_env
 

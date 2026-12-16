@@ -90,6 +90,13 @@ MCP_DISABLED = os.environ.get("ODYSSEUS_DISABLE_MCP", "").lower() in ("1", "true
 BROWSER_MCP_REQUIRE_CACHE = os.environ.get("ODYSSEUS_BROWSER_MCP_REQUIRE_CACHE", "").lower() in ("1", "true", "yes")
 
 
+def is_builtin_mcp_lazy() -> bool:
+    """Return True when built-in MCP servers should wait in standby until first call."""
+    return os.environ.get("ODYSSEUS_BUILTIN_MCP_LAZY", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
 # Strong references to the fire-and-forget startup tasks scheduled below.
 # asyncio only keeps weak references to tasks created via create_task, so
 # without this the GC can collect a task mid-execution and the server
@@ -216,14 +223,89 @@ def builtin_python_env(base_dir: str, *, server_id: str | None = None) -> dict[s
     return env
 
 
+def _make_npx_precheck(server_id: str, name: str, npx_path: str, args: list[str]):
+    """Build an on-demand preflight check for NPX-based built-in MCP servers."""
+    pkg_spec = _npx_package_from_args(args)
+
+    async def _precheck() -> str | None:
+        if server_id == "builtin_browser":
+            if not (shutil.which(npx_path) or os.path.isfile(npx_path)):
+                return (
+                    f"{name} is not available because Node.js/npx ('{npx_path}') was not found on PATH."
+                )
+        if BROWSER_MCP_REQUIRE_CACHE and pkg_spec and not await _is_npx_package_cached(npx_path, pkg_spec):
+            msg = (
+                f"{name} is not available.\n"
+                f"  Reason: npm package {pkg_spec!r} is not installed in the npx cache.\n"
+                f"  Impact: tools provided by this MCP server will be unavailable.\n"
+                f"  Fix:    {os.path.basename(npx_path)} -y {pkg_spec} --version\n"
+                f"          (run once, then retry)\n"
+                f"  Notes:  ODYSSEUS_BROWSER_MCP_REQUIRE_CACHE=1 is set, "
+                f"so automatic npm installation is disabled."
+            )
+            logger.warning(msg)
+            return msg
+        return None
+
+    return _precheck
+
+
 async def register_builtin_servers(mcp_manager):
-    """Connect all built-in MCP servers to the manager."""
+    """Register built-in MCP servers (on-demand standby by default, or eager)."""
     if MCP_DISABLED:
         logger.info("Built-in MCP servers disabled via ODYSSEUS_DISABLE_MCP")
         return
 
     base_dir = get_app_root()
     python = sys.executable
+    npx_path = _find_npx()
+    logger.info(f"NPX binary resolved to: {npx_path}")
+
+    lazy_mode = is_builtin_mcp_lazy() and hasattr(mcp_manager, "register_standby_builtin")
+    if lazy_mode:
+        standby_count = 0
+        for server_id, (script, name) in _BUILTIN_SERVERS.items():
+            script_path = os.path.join(base_dir, script)
+            if not os.path.exists(script_path):
+                logger.warning(f"Built-in MCP server script not found: {script_path}")
+                continue
+            mcp_manager.register_standby_builtin(
+                server_id=server_id,
+                name=name,
+                command=python,
+                args=[script_path],
+                env=builtin_python_env(base_dir, server_id=server_id),
+                describe_env_identity=False,
+            )
+            standby_count += 1
+
+        for server_id, cfg in _BUILTIN_NPX_SERVERS.items():
+            args = _browser_mcp_args(cfg["args"]) if server_id == "builtin_browser" else list(cfg["args"])
+            env = None
+            if server_id == "builtin_browser":
+                cache_home = os.environ.get(
+                    "ODYSSEUS_BROWSER_MCP_CACHE",
+                    os.path.join(base_dir, "data", "local", "playwright-mcp-cache"),
+                )
+                os.makedirs(cache_home, exist_ok=True)
+                env = {
+                    **operator_proxy_env(),
+                    "XDG_CACHE_HOME": cache_home,
+                    "PLAYWRIGHT_BROWSERS_PATH": os.path.join(cache_home, "browsers"),
+                }
+            mcp_manager.register_standby_builtin(
+                server_id=server_id,
+                name=cfg["name"],
+                command=npx_path,
+                args=args,
+                env=env,
+                describe_env_identity=True,
+                precheck=_make_npx_precheck(server_id, cfg["name"], npx_path, args),
+            )
+            standby_count += 1
+
+        logger.info("Built-in MCP servers registered in on-demand standby (%d servers)", standby_count)
+        return
 
     async def _connect_python_server(server_id: str, script_path: str, name: str):
         try:
@@ -255,9 +337,6 @@ async def register_builtin_servers(mcp_manager):
         _spawn_bg(_connect_python_server(server_id, script_path, name))
 
     # Register NPX-based servers in the background (they take longer to start)
-    npx_path = _find_npx()
-    logger.info(f"NPX binary resolved to: {npx_path}")
-
     async def _start_npx_servers():
         await asyncio.sleep(3)  # let Python servers finish first
         for server_id, cfg in _BUILTIN_NPX_SERVERS.items():
