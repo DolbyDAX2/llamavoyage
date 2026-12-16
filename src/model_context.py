@@ -7,6 +7,7 @@ Provides token estimation for context usage tracking.
 
 import ipaddress
 import logging
+import re
 import sys
 from typing import Dict, List, Optional, Tuple
 
@@ -53,12 +54,10 @@ def _normalize_base_for_compare(url: str) -> str:
     return url
 
 
-def _configured_endpoint_kind(url: str) -> Optional[str]:
-    """Return configured endpoint kind for a chat/base URL when available."""
+def _find_configured_endpoint(url: str):
+    """Return the first enabled ModelEndpoint matching ``url``, or None."""
     target = _normalize_base_for_compare(url)
-    if not target:
-        return None
-    if "core.database" not in sys.modules:
+    if not target or "core.database" not in sys.modules:
         return None
     try:
         from core.database import SessionLocal, ModelEndpoint
@@ -69,22 +68,48 @@ def _configured_endpoint_kind(url: str) -> Optional[str]:
                 base = _normalize_base_for_compare(getattr(ep, "base_url", "") or "")
                 if not base:
                     continue
-                if target != base and not target.startswith(base + "/"):
-                    continue
-                kind = (getattr(ep, "endpoint_kind", None) or "auto").strip().lower()
-                if kind in ("local", "api", "proxy"):
-                    return kind
-                if getattr(ep, "api_key", None):
-                    parsed = urlparse(base)
-                    host = (parsed.hostname or "").lower()
-                    path = (parsed.path or "").rstrip("/")
-                    if parsed.port != 11434 and "ollama" not in host and (path.endswith("/v1") or "/openai" in path):
-                        return "proxy"
-                return "auto"
+                if target == base or target.startswith(base + "/"):
+                    return ep
         finally:
             db.close()
     except Exception:
         return None
+    return None
+
+
+def _configured_endpoint_kind(url: str) -> Optional[str]:
+    """Return configured endpoint kind for a chat/base URL when available."""
+    ep = _find_configured_endpoint(url)
+    if ep is None:
+        return None
+    kind = (getattr(ep, "endpoint_kind", None) or "auto").strip().lower()
+    if kind in ("local", "api", "proxy"):
+        return kind
+    if getattr(ep, "api_key", None):
+        base = _normalize_base_for_compare(getattr(ep, "base_url", "") or "")
+        parsed = urlparse(base)
+        host = (parsed.hostname or "").lower()
+        path = (parsed.path or "").rstrip("/")
+        if parsed.port != 11434 and "ollama" not in host and (path.endswith("/v1") or "/openai" in path):
+            return "proxy"
+    return "auto"
+
+
+def _configured_endpoint_headers(url: str) -> Dict[str, str]:
+    """Return Bearer auth headers for a configured endpoint's stored api_key, if any."""
+    ep = _find_configured_endpoint(url)
+    if ep is None:
+        return {}
+    api_key = (getattr(ep, "api_key", None) or "").strip()
+    if not api_key:
+        return {}
+    if api_key.startswith("enc:"):
+        try:
+            from src.secret_storage import decrypt_strict
+            api_key = decrypt_strict(api_key, context="model_context.endpoint_key").strip()
+        except Exception:
+            return {}
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
 
 def is_local_endpoint(url: str) -> bool:
@@ -337,11 +362,38 @@ def _lookup_known(model: str) -> Optional[int]:
     return best_ctx
 
 
+def _llama_router_ctx_from_status(status: object) -> Optional[int]:
+    """Extract ``--ctx-size`` / ``-c`` from a llama.cpp router ``status`` block."""
+    if not isinstance(status, dict):
+        return None
+    args = status.get("args")
+    if isinstance(args, list):
+        for idx, token in enumerate(args):
+            if not isinstance(token, str):
+                continue
+            for flag in ("--ctx-size=", "-c="):
+                if token.startswith(flag):
+                    raw = token[len(flag):].strip()
+                    if raw.isdigit() and int(raw) > 0:
+                        return int(raw)
+            if token in ("--ctx-size", "-c") and idx + 1 < len(args):
+                nxt = str(args[idx + 1]).strip()
+                if nxt.isdigit() and int(nxt) > 0:
+                    return int(nxt)
+    preset = status.get("preset")
+    if isinstance(preset, str):
+        match = re.search(r"(?m)^\s*(?:ctx-size|n_ctx)\s*=\s*(\d+)\s*$", preset)
+        if match and int(match.group(1)) > 0:
+            return int(match.group(1))
+    return None
+
+
 def _model_ctx_from_entry(m: dict) -> Optional[int]:
     """Extract a positive context window from one /models catalog entry.
 
-    Checks the common top-level fields first, then a nested meta/model_extra
-    object. Returns None when no positive window is reported.
+    Checks the common top-level fields first, then nested meta/model_extra
+    objects, then llama.cpp router ``status.args`` / ``status.preset``.
+    Returns None when no positive window is reported.
     """
     if not isinstance(m, dict):
         return None
@@ -351,6 +403,7 @@ def _model_ctx_from_entry(m: dict) -> Optional[int]:
         "max_model_len",
         "max_context_length",
         "max_seq_len",
+        "max_input_tokens",
     ):
         val = m.get(field)
         if val and isinstance(val, (int, float)) and val > 0:
@@ -358,11 +411,11 @@ def _model_ctx_from_entry(m: dict) -> Optional[int]:
     meta = m.get("meta") or m.get("model_extra") or {}
     if isinstance(meta, dict):
         # n_ctx is the actual serving context (set via -c flag in llama.cpp)
-        for field in ("n_ctx", "context_length", "context_window", "max_model_len"):
+        for field in ("n_ctx", "context_length", "context_window", "max_model_len", "max_input_tokens"):
             val = meta.get(field)
             if val and isinstance(val, (int, float)) and val > 0:
                 return int(val)
-    return None
+    return _llama_router_ctx_from_status(m.get("status"))
 
 
 # Per-endpoint cache of the {model_id: context_length} map parsed from a
@@ -384,8 +437,9 @@ def _proxy_catalog_context(endpoint_url: str, model: str) -> Optional[int]:
     cat = _catalog_ctx_cache.get(endpoint_url)
     if cat is None:
         from src.endpoint_resolver import build_models_url
+        headers = _configured_endpoint_headers(endpoint_url) or None
         try:
-            r = httpx.get(build_models_url(endpoint_url), timeout=REQUEST_TIMEOUT)
+            r = httpx.get(build_models_url(endpoint_url), headers=headers, timeout=REQUEST_TIMEOUT)
         except Exception as e:
             logger.debug(f"Failed to fetch proxy catalog for context length: {e}")
             return None
@@ -398,6 +452,9 @@ def _proxy_catalog_context(endpoint_url: str, model: str) -> Optional[int]:
                 ctx = _model_ctx_from_entry(m) if mid else None
                 if mid and ctx:
                     cat[mid] = ctx
+                    for alias in (m.get("aliases") or []):
+                        if isinstance(alias, str) and alias and alias not in cat:
+                            cat[alias] = ctx
         except Exception as e:
             logger.debug(f"Failed to parse proxy catalog for context length: {e}")
             return None
@@ -481,15 +538,17 @@ def _query_context_length(endpoint_url: str, model: str) -> Tuple[int, bool]:
     from src.endpoint_resolver import build_models_url
 
     models_url = build_models_url(endpoint_url)
+    headers = _configured_endpoint_headers(endpoint_url) or None
     try:
-        r = httpx.get(models_url, timeout=REQUEST_TIMEOUT)
+        r = httpx.get(models_url, headers=headers, timeout=REQUEST_TIMEOUT)
         if r.is_success:
             data = r.json()
             models_list = data.get("data") or []
 
             for m in models_list:
                 mid = m.get("id", "")
-                if mid == model or mid.split("/")[-1] == model.split("/")[-1]:
+                aliases = m.get("aliases") or []
+                if mid == model or mid.split("/")[-1] == model.split("/")[-1] or model in aliases:
                     api_ctx = _model_ctx_from_entry(m)
                     break
     except Exception as e:

@@ -329,3 +329,181 @@ class TestGetContextLength:
 
         endpoint = "http://100.117.136.97:34521/v1/chat/completions"
         assert model_context.get_context_length(endpoint, "unknown-proxy-model") == model_context.DEFAULT_CONTEXT
+
+
+class TestEndpointAuthAndCatalogParsing:
+    """Auth-header propagation and catalog/router-status parsing for context discovery."""
+
+    def setup_method(self):
+        model_context._context_cache.clear()
+        model_context._catalog_ctx_cache.clear()
+
+    # -- 1. Bearer auth on the proxy catalog fetch ---------------------------
+
+    def test_proxy_catalog_fetch_sends_bearer_header(self, monkeypatch):
+        # When the configured endpoint carries an api_key, the /models catalog
+        # probe must authenticate with it, not go out unauthenticated.
+        _install_endpoint_db(monkeypatch, [
+            types.SimpleNamespace(
+                base_url="http://100.117.136.97:34521/v1",
+                endpoint_kind="proxy",
+                api_key="sk-proxy-secret",
+                is_enabled=True,
+            )
+        ])
+        seen = {}
+
+        def fake_get(url, *args, **kwargs):
+            seen["headers"] = kwargs.get("headers")
+            return _FakeResp({"data": [{"id": "catalog-only-model", "context_length": 16384}]})
+
+        monkeypatch.setattr(model_context.httpx, "get", fake_get)
+
+        endpoint = "http://100.117.136.97:34521/v1/chat/completions"
+        assert model_context.get_context_length(endpoint, "catalog-only-model") == 16384
+        assert seen["headers"] == {"Authorization": "Bearer sk-proxy-secret"}
+
+    def test_encrypted_key_decryption_failure_omits_header(self, monkeypatch):
+        # A stored 'enc:' key that cannot be decrypted must not crash the
+        # lookup: the request simply goes out without an Authorization header.
+        _install_endpoint_db(monkeypatch, [
+            types.SimpleNamespace(
+                base_url="http://100.117.136.97:34521/v1",
+                endpoint_kind="proxy",
+                api_key="enc:broken-ciphertext",
+                is_enabled=True,
+            )
+        ])
+        import src.secret_storage as secret_storage
+
+        def raise_decryption(*args, **kwargs):
+            raise secret_storage.SecretDecryptionError("encryption key unavailable")
+
+        monkeypatch.setattr(secret_storage, "decrypt_strict", raise_decryption)
+        seen = {}
+
+        def fake_get(url, *args, **kwargs):
+            seen["headers"] = kwargs.get("headers")
+            return _FakeResp({"data": [{"id": "catalog-only-model", "context_length": 16384}]})
+
+        monkeypatch.setattr(model_context.httpx, "get", fake_get)
+
+        endpoint = "http://100.117.136.97:34521/v1/chat/completions"
+        # Still resolves from the catalog; only the auth header is dropped.
+        assert model_context.get_context_length(endpoint, "catalog-only-model") == 16384
+        assert seen["headers"] is None
+
+    # -- 2. llama.cpp router status parsing -----------------------------------
+
+    def test_llama_router_status_args_variants(self):
+        parse = model_context._llama_router_ctx_from_status
+        # Separate-token forms: ["--ctx-size", "163840"] and ["-c", "32768"]
+        assert parse({"args": ["--ctx-size", "163840"]}) == 163840
+        assert parse({"args": ["-c", "32768", "--host", "0.0.0.0"]}) == 32768
+        # Inline forms: "--ctx-size=262144" and "-c=8192"
+        assert parse({"args": ["--host", "0.0.0.0", "--ctx-size=262144"]}) == 262144
+        assert parse({"args": ["-c=8192"]}) == 8192
+
+    def test_llama_router_status_preset(self):
+        parse = model_context._llama_router_ctx_from_status
+        assert parse({"preset": "ctx-size = 131072"}) == 131072
+        assert parse({"preset": "# llama-server config\nn_ctx = 65536\n"}) == 65536
+        assert parse({"preset": "no context reported here"}) is None
+
+    def test_llama_router_status_rejects_invalid_values(self):
+        parse = model_context._llama_router_ctx_from_status
+        assert parse({"args": ["--ctx-size", "not-a-number"]}) is None
+        assert parse({"args": ["--ctx-size", "0"]}) is None
+        assert parse({"args": ["--ctx-size"]}) is None  # trailing flag, no value
+        assert parse("not-a-dict") is None
+        assert parse({}) is None
+
+    def test_model_entry_reads_router_status(self):
+        # The status block must be reachable through the catalog-entry parser.
+        entry = model_context._model_ctx_from_entry
+        assert entry({"id": "llama-local",
+                      "status": {"args": ["--ctx-size", "163840"]}}) == 163840
+        assert entry({"id": "llama-local",
+                      "status": {"preset": "ctx-size = 131072"}}) == 131072
+
+    # -- 3. Alias resolution in the proxy catalog ------------------------------
+
+    def test_proxy_catalog_alias_resolves_context(self, monkeypatch):
+        # A catalog entry's aliases must resolve to the same context window as
+        # the entry id itself (e.g. provider-pinned aliases like the gsq-vl tag).
+        _install_endpoint_db(monkeypatch, [
+            types.SimpleNamespace(
+                base_url="http://100.117.136.97:34521/v1",
+                endpoint_kind="proxy",
+                api_key="sk-proxy-secret",
+                is_enabled=True,
+            )
+        ])
+
+        def fake_get(url, *args, **kwargs):
+            return _FakeResp({"data": [
+                {"id": "qwen4-35b", "context_length": 32768,
+                 "aliases": ["qwen4-35b-gsq-vl"]},
+            ]})
+
+        monkeypatch.setattr(model_context.httpx, "get", fake_get)
+
+        endpoint = "http://100.117.136.97:34521/v1/chat/completions"
+        assert model_context.get_context_length(endpoint, "qwen4-35b-gsq-vl") == 32768
+        # The canonical id resolves too, and the catalog is fetched only once.
+        assert model_context.get_context_length(endpoint, "qwen4-35b") == 32768
+
+    # -- 4. max_input_tokens field recognition ----------------------------------
+
+    def test_max_input_tokens_top_level_and_meta(self):
+        entry = model_context._model_ctx_from_entry
+        assert entry({"id": "m", "max_input_tokens": 65536}) == 65536
+        assert entry({"id": "m", "meta": {"max_input_tokens": 32768}}) == 32768
+        assert entry({"id": "m", "model_extra": {"max_input_tokens": 16384}}) == 16384
+        # Non-positive values are ignored, matching the other context fields.
+        assert entry({"id": "m", "max_input_tokens": 0}) is None
+
+    def test_proxy_catalog_max_input_tokens_end_to_end(self, monkeypatch):
+        _install_endpoint_db(monkeypatch, [
+            types.SimpleNamespace(
+                base_url="http://100.117.136.97:34521/v1",
+                endpoint_kind="proxy",
+                api_key="sk-proxy-secret",
+                is_enabled=True,
+            )
+        ])
+
+        def fake_get(url, *args, **kwargs):
+            return _FakeResp({"data": [{"id": "tok-max-model", "max_input_tokens": 262144}]})
+
+        monkeypatch.setattr(model_context.httpx, "get", fake_get)
+
+        endpoint = "http://100.117.136.97:34521/v1/chat/completions"
+        assert model_context.get_context_length(endpoint, "tok-max-model") == 262144
+
+    # -- 5. Fallback /v1/models probe also authenticates ------------------------
+
+    def test_fallback_models_path_sends_bearer_for_auto_endpoint(self, monkeypatch):
+        # An 'auto' endpoint with a stored api_key still authenticates the
+        # generic /models probe taken when the endpoint is not classified
+        # api/proxy and the model is missing from the known table.
+        _install_endpoint_db(monkeypatch, [
+            types.SimpleNamespace(
+                base_url="http://203.0.113.10:8080",
+                endpoint_kind="auto",
+                api_key="sk-auto-key",
+                is_enabled=True,
+            )
+        ])
+        seen = {}
+
+        def fake_get(url, *args, **kwargs):
+            seen["url"] = url
+            seen["headers"] = kwargs.get("headers")
+            return _FakeResp({"data": [{"id": "mystery-model-x", "context_length": 24576}]})
+
+        monkeypatch.setattr(model_context.httpx, "get", fake_get)
+
+        endpoint = "http://203.0.113.10:8080/v1/chat/completions"
+        assert model_context.get_context_length(endpoint, "mystery-model-x") == 24576
+        assert seen["headers"] == {"Authorization": "Bearer sk-auto-key"}
