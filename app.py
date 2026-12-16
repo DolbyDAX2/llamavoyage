@@ -1093,10 +1093,11 @@ async def serve_login(request: Request):
 
 @app.get("/api/version")
 async def get_version():
-    from core.constants import APP_BUILD_VERSION, APP_SOURCE_COMMIT, APP_VERSION
+    from core.constants import APP_BUILD_VERSION, APP_SOURCE_COMMIT, APP_VERSION, VOYAGE_VERSION
     return {
         "version": APP_VERSION,
         "build": APP_BUILD_VERSION,
+        "voyage_version": VOYAGE_VERSION,
         "source_commit": APP_SOURCE_COMMIT,
     }
 

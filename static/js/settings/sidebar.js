@@ -139,15 +139,27 @@ function buildField(value) {
 /** Turn an /api/version payload into the two sidebar lines, or null when it
  *  carries nothing worth a footer. */
 export function formatSettingsBuildInfo(payload) {
+  const voyageVersion = buildField(payload?.voyage_version);
   const version = buildField(payload?.version);
   const build = buildField(payload?.build);
   const commit = buildField(payload?.source_commit);
 
   const parts = [];
-  if (version) parts.push(`v${version}`);
-  // The preview harness versions itself separately from the public semver, so
-  // show both — but never the same number twice.
-  if (build && build !== version) parts.push(`build ${build}`);
+  if (voyageVersion) {
+    parts.push(`LlamaVoyage v${voyageVersion}`);
+  } else {
+    if (version) parts.push(`v${version}`);
+    // The preview harness versions itself separately from the public semver, so
+    // show both — but never the same number twice.
+    if (build && build !== version) parts.push(`build ${build}`);
+  }
+
+  const engineParts = [];
+  if (version) engineParts.push(`v${version}`);
+  if (build && build !== version) engineParts.push(`build ${build}`);
+  const versionTitle = voyageVersion && engineParts.length
+    ? `Odysseus core ${engineParts.join(' \u00b7 ')}`
+    : '';
 
   // An ODYSSEUS_SOURCE_COMMIT override need not be a sha; leave those intact
   // and let the CSS ellipsis deal with the width.
@@ -159,6 +171,7 @@ export function formatSettingsBuildInfo(payload) {
 
   return {
     versionLabel: parts.join(' \u00b7 '),
+    versionTitle,
     commitLabel,
     commitTitle: commit,
   };
@@ -176,7 +189,10 @@ function paintSettingsBuildInfo(modalEl, info) {
     return;
   }
 
-  if (versionEl) versionEl.textContent = info.versionLabel;
+  if (versionEl) {
+    versionEl.textContent = info.versionLabel;
+    if (info.versionTitle) versionEl.title = info.versionTitle;
+  }
   if (commitEl) {
     commitEl.textContent = info.commitLabel;
     // The short hash is what fits; keep the full one reachable on hover.

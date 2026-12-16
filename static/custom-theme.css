@@ -186,7 +186,6 @@ html, body {
    highlight (Faustus character layer). */
 
 .sidebar,
-.modal,
 .modal-content,
 .dropdown-menu,
 .export-dropdown-menu,
@@ -211,7 +210,6 @@ body.login-page .card {
 /* ── Depth: soft ambient shadows (no neon) ── */
 
 .sidebar,
-.modal,
 .modal-content,
 .dropdown-menu,
 .export-dropdown-menu,

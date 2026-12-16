@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME when the precache list, precached assets or SW logic changes.
-const CACHE_NAME = 'llamavoyage-v1.1.2-precache';
+const CACHE_NAME = 'llamavoyage-v1.1.3-precache';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -62,7 +62,7 @@ const PRECACHE = [
   '/static/css/documents-gallery-editor.css?v=20261117settingssearch1',
   '/static/css/email-calendar-notes-tasks.css?v=20261117settingssearch1',
   '/static/css/cookbook-research-memory-settings.css?v=20261117settingssearch1',
-  '/static/custom-theme.css?v=1.1.1',
+  '/static/custom-theme.css?v=1.1.2',
   '/static/app.js?v=20261117settingssearch1',
   '/static/js/storage.js',
   '/static/js/appConfig.js',

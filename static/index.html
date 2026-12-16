@@ -286,7 +286,7 @@
   <link rel="stylesheet" href="/static/css/cookbook-research-memory-settings.css?v=20261117settingssearch1">
   <!-- LlamaVoyage signature theme (LlamaTray midnight): overrides the five
        theme-public :root variables; user-picked themes in Settings still win. -->
-  <link rel="stylesheet" href="/static/custom-theme.css?v=1.1.1">
+  <link rel="stylesheet" href="/static/custom-theme.css?v=1.1.2">
   <link rel="modulepreload" href="/static/app.js?v=20261117settingssearch1">
   <link rel="modulepreload" href="/static/js/chat.js?v=20260917toolttft1">
   <link rel="modulepreload" href="/static/js/ui.js?v=20260916largetoolscroll1">
@@ -1082,7 +1082,7 @@
       var el = document.getElementById('welcome-tip');
       if (el) el.textContent = tips[Math.floor(Math.random() * tips.length)];
       fetch('/api/version').then(function(r){return r.json()}).then(function(d){
-        if (d.build || d.version) window._appVersion = d.build || d.version;
+        if (d.voyage_version || d.build || d.version) window._appVersion = d.voyage_version || d.build || d.version;
       }).catch(function(){});
     })();
     </script>
@@ -2903,6 +2903,6 @@
 <script type="module" src="/static/js/voyage/index.js?v=1.1.2"></script>  <!-- Voyage Tier 2 enhancements (additive, post-app) -->
   <script type="module" src="/static/js/init.js?v=20260829chatstyle12"></script>
 <script type="module" src="/static/js/a11y.js"></script>
-<script nonce="{{CSP_NONCE}}">if('serviceWorker' in navigator){navigator.serviceWorker.register('/static/sw.js?v=20261216voyage2').catch(()=>{});}</script>
+<script nonce="{{CSP_NONCE}}">if('serviceWorker' in navigator){navigator.serviceWorker.register('/static/sw.js?v=20261216voyage3').catch(()=>{});}</script>
 </body>
 </html>

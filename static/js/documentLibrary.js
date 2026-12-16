@@ -1922,7 +1922,7 @@ function _setLibraryCountChipContent(chip, label, count) {
           content,
           header,
           fsClass: FS_CLASS,
-          skipSelector: '.modal-close',
+          skipSelector: 'button, input, select, .close-btn, .modal-close, .modal-minimize-btn',
           onEnterFullscreen: enterFullscreen,
           onExitFullscreen: exitFullscreen,
           enableFullscreen: false,

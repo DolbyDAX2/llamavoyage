@@ -278,7 +278,7 @@
   <!-- LlamaVoyage signature theme (LlamaTray midnight + glass identity);
        linked AFTER the inline :root defaults above so its !important
        rules win the cascade. -->
-  <link rel="stylesheet" href="/static/custom-theme.css?v=1.1.1">
+  <link rel="stylesheet" href="/static/custom-theme.css?v=1.1.2">
 </head>
 <body class="login-page">
 <main class="card">
@@ -336,7 +336,7 @@
     const vr = await fetch(appUrl('/api/version'));
     if (vr.ok) {
       const vd = await vr.json();
-      document.getElementById('version-label').textContent = 'v' + (vd.build || vd.version);
+      document.getElementById('version-label').textContent = 'v' + (vd.voyage_version || vd.build || vd.version);
     }
   } catch(e) {}
 
