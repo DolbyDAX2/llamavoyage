@@ -5,7 +5,7 @@ CLI release (https://antigravity.google/api/releases.json) so the subscription
 client advertises a current version, with:
 
 * an explicit ``ANTIGRAVITY_USER_AGENT_VERSION`` env override,
-* a thread-safe TTL cache (12 h success / 15 min error backoff),
+* a thread-safe TTL cache (48 h success / 15 min error backoff),
 * a pytest guard that never makes outbound calls during tests,
 * extraction of per-model context/output limits from the fetchAvailableModels
   catalog so future models are capped by their advertised values instead of
@@ -27,7 +27,7 @@ ANTIGRAVITY_RELEASES_URL = (
 )
 ANTIGRAVITY_CLI_VERSION_FALLBACK = "1.5.32"
 
-_RELEASES_TTL_SECONDS = 43200.0
+_RELEASES_TTL_SECONDS = 172800.0
 _RELEASES_ERROR_BACKOFF_SECONDS = 900.0
 
 _version_cache_lock = threading.Lock()
