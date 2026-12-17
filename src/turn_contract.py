@@ -114,7 +114,7 @@ _FAMILY_WORDS = {
     "documents": r"\b(?:documents?|documets?|docs?|editor)\b",
     "email": r"\b(?:emails?|inbox|mailbox|mail|spam)\b",
     "search_browser": r"\b(?:search\s+(?:the\s+)?web|web|online|browse|browser|websites?|sites?|news|weather|youtube|arxiv|hugging\s*face)\b|https?://|\b\w+\.(?:com|org|net|io)\b",
-    "shell_files": r"\b(?:files?|folders?|directory|shell|terminal|workspace|repo|repository|python|hostname|b?ssh|bash)\b",
+    "shell_files": r"\b(?:files?|folders?|directory|shell|terminal|workspace|repo|repository|python|hostname|b?ssh|bash|komut(?:u|ları)?|çalıştır|kabuk|dosya(?:ları)?|klasör(?:ü|leri)?|dizin(?:i|leri)?|pwd|free|uname|uptime|df|ps|ls|cat|grep|docker)\b",
     "cookbook_admin": r"\b(?:cookbo{1,2}k|endpoints?|models?|servers?|settings|integrations?)\b",
     "research": r"\bresearch\b",
     "contacts": r"\bcontacts?\b",
@@ -131,7 +131,7 @@ _FUZZY_FAMILY_TERMS = {
     "documents": ("document", "documents", "editor"),
     "email": ("email", "emails", "inbox", "mailbox"),
     "search_browser": ("search", "browser", "website", "youtube"),
-    "shell_files": ("file", "files", "folder", "directory", "shell", "terminal", "workspace", "python", "bash"),
+    "shell_files": ("file", "files", "folder", "directory", "shell", "terminal", "workspace", "python", "bash", "komut", "çalıştır", "dosya", "klasör", "dizin", "pwd", "free", "uname", "uptime", "df", "ps", "ls", "docker"),
     "cookbook_admin": ("cookbook", "endpoint", "settings", "download"),
 }
 
@@ -756,10 +756,19 @@ def calendar_retiming_request(text: str) -> bool:
     ))
 
 
+_TURKISH_SHELL_ACTION = re.compile(
+    r"(?:\b(?:çalıştır|dene|bak|göster|listele|kontrol\s+et|oku)\b"
+    r"|^\s*[\"']?(?:pwd|free|uname|uptime|df|ps|ls|docker)\b)",
+    re.I,
+)
+
+
 def _has_action_signal(text: str) -> bool:
     """Recognize a normal action prefix or one transposition/typo in its verb."""
     if (_ACTION.search(text) or _CONTEXTUAL_ACTION.search(text)
             or _RETURN_TO_ACTION.search(text) or calendar_retiming_request(text)):
+        return True
+    if re.search(_FAMILY_WORDS["shell_files"], str(text or ""), re.I) and _TURKISH_SHELL_ACTION.search(str(text or "")):
         return True
     tokens = re.findall(r"[a-z]+", str(text or "").lower())[:6]
     while tokens and tokens[0] in {"please", "ok", "okay", "also", "then", "yes", "yeah", "sure"}:
