@@ -428,17 +428,14 @@ class ToolApprovalStore:
                     # With no workspace bound, bash/python run in the agent
                     # workspace (agent_cwd), so the launch is sealed there.
                     roots = request_authority.resource_roots
-                    if len(roots) == 1:
-                        launch_root = roots[0]
-                    else:
+                    if not roots:
                         from src.tool_execution import default_agent_workspace
-                        launch_root = FilesystemRoot.seal(
-                            workspace or default_agent_workspace(),
-                            owner=_normalized_owner(owner),
-                        )
-                    from dataclasses import replace
-                    process_authority = replace(
-                        request_authority, launch_scopes=(seal_launch_scope(backend, launch_root),))
+                        roots = (FilesystemRoot.seal(workspace or default_agent_workspace(),
+                                                     owner=_normalized_owner(owner)),)
+                    if len(roots) == 1:
+                        from dataclasses import replace
+                        process_authority = replace(
+                            request_authority, launch_scopes=(seal_launch_scope(backend, roots[0]),))
                 process_operation = resolve_process_operation(process_authority, operation, backend)
             from src.browser_identity import native_browser, resolve_browser_operation
             if native_browser(operation, backend):

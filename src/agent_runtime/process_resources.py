@@ -370,16 +370,10 @@ def require_process_admission(bound):
         raise ResourceIdentityError("Producer application authority changed")
     if not authority.permits(bound.operation):
         approval = bound.exact_approval
-        pending_proc = approval.pending.process_operation if approval is not None else None
-        dict_match = (pending_proc.to_dict() == bound.to_dict()) if pending_proc is not None else None
         if (authority.inherited or approval is None or not approval._claimed
-                or pending_proc is None or not dict_match):
-            raise ResourceIdentityError(
-                "Producer operation has no request admission or exact claim"
-                f" (inherited={authority.inherited}, has_approval={approval is not None},"
-                f" claimed={getattr(approval, '_claimed', None)},"
-                f" has_pending_proc={pending_proc is not None}, dict_match={dict_match})"
-            )
+                or approval.pending.process_operation is None
+                or approval.pending.process_operation.to_dict() != bound.to_dict()):
+            raise ResourceIdentityError("Producer operation has no request admission or exact claim")
 
 
 def guard_launch_workspace(root):

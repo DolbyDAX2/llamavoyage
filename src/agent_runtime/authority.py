@@ -595,29 +595,7 @@ def bind_request_authority(authority):
     if not isinstance(authority, RequestAuthority):
         raise TypeError("Authority must be server-owned RequestAuthority")
     parent = _ACTIVE.get()
-    if parent is not None:
-        same_turn = (
-            parent.request_id == authority.request_id
-            and parent.owner == authority.owner
-            and parent.session_id == authority.session_id
-            and parent.workspace == authority.workspace
-            and parent.owner_created == authority.owner_created
-        )
-        if same_turn and not parent.inherited:
-            authority = replace(
-                parent.intersect(authority),
-                inherited=authority.inherited,
-                resource_roots=authority.resource_roots,
-                backend_resources=authority.backend_resources,
-                owned_scopes=authority.owned_scopes,
-                launch_scopes=authority.launch_scopes,
-                process_resources=authority.process_resources,
-                job_resources=authority.job_resources,
-                browser_sessions=authority.browser_sessions,
-                browser_pages=authority.browser_pages,
-            )
-        else:
-            authority = parent.intersect(authority)
+    authority = parent.intersect(authority) if parent is not None else authority
     token = _ACTIVE.set(authority)
     try:
         yield authority
