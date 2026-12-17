@@ -3384,16 +3384,9 @@ def setup_chat_routes(
             image_attachment=any(str(a.get('mime') or '').startswith('image/') for a in (ctx.preprocessed.attachment_meta or [])),
         ) if _use_turn_contract else frozenset()
         # Scoped photo_editor family: offered ONLY for an explicit editor
-        # request (Quick Edit popup / editor session) or an image-edit chat
-        # turn carrying an image. When active the turn offers just the editor
-        # tools plus ask_user, never the general tool list.
-        _photo_editor_active = bool(_use_turn_contract) and (
-            photo_editor_requested
-            or (
-                "image_editing" in _turn_capabilities
-                and bool(ctx.preprocessed.attachment_meta)
-            )
-        )
+        # request (Quick Edit popup / editor session). Normal chat image-edit
+        # turns with an attachment fall through to the edit_image context below.
+        _photo_editor_active = bool(_use_turn_contract) and bool(photo_editor_requested)
         if _photo_editor_active:
             if editor_session:
                 editor_context = {'role': 'system', 'content':
