@@ -1342,10 +1342,11 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
             return {"error": "No image model found. Configure one in Admin → Image Generation."}
 
     from src.free_image_providers import generate_free_image_bytes, is_free_image_model
-    if is_free_image_model(model_spec):
+
+    async def _run_free_image(target_spec: str) -> Dict:
         try:
             _img_bytes, _resolved_mid = await generate_free_image_bytes(
-                model_spec, prompt, size=size, settings=_settings
+                target_spec, prompt, size=size, settings=_settings
             )
         except Exception as _free_err:
             return {"error": f"Image generation error: {_free_err}"}
@@ -1385,6 +1386,9 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
             "image_quality": quality or "medium",
         }
 
+    if is_free_image_model(model_spec):
+        return await _run_free_image(model_spec)
+
     async def _resolve_image_model(model_name: str):
         def _call():
             # Try a plain by-name lookup first. Gateway endpoints (OpenRouter)
@@ -1416,6 +1420,9 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
                 raise
             url, model_id, headers = await asyncio.to_thread(_resolve_model, model_spec, owner=owner)
     except ValueError:
+        _configured_free = get_user_setting("image_model", owner=owner, default="") or _settings.get("image_model", "") or ""
+        if is_free_image_model(_configured_free):
+            return await _run_free_image(_configured_free)
         return {"error": f"No endpoint found with image model '{model_spec}'. "
                 "Configure an OpenAI-compatible endpoint with image generation support."}
 

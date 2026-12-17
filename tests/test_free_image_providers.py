@@ -355,3 +355,39 @@ async def test_do_generate_image_free_provider_error_is_reported(monkeypatch):
     assert "error" in result
     assert "Image generation error" in result["error"]
     assert "provider exploded" in result["error"]
+
+
+async def test_do_generate_image_unconfigured_model_falls_back_to_configured_free_provider(monkeypatch):
+    """An unconfigured model_spec (e.g. "gpt-image-1") must not abort image
+    generation when a free provider is configured via the ``image_model``
+    setting: do_generate_image should fall back to pollinations:flux and
+    return the generated image instead of an error."""
+    def _unconfigured_resolve(spec, owner=None, model_type=None):
+        raise ValueError(f"No endpoint found with image model '{spec}'.")
+
+    calls = {}
+
+    async def fake_generate(model_spec, prompt, *, size="1024x1024", settings=None):
+        calls["args"] = (model_spec, prompt)
+        return b"fallback-image-bytes", model_spec
+
+    monkeypatch.setattr(ai_interaction, "_resolve_model", _unconfigured_resolve)
+    monkeypatch.setattr(free_image_providers, "generate_free_image_bytes", fake_generate)
+    monkeypatch.setattr(settings, "load_settings", lambda: {"image_gen_enabled": True})
+    monkeypatch.setattr(
+        settings, "get_user_setting",
+        lambda key, owner="", default=None: "pollinations:flux" if key == "image_model" else default)
+
+    result = await ai_interaction.do_generate_image(
+        json.dumps({"prompt": "a red cube", "model": "gpt-image-1"}),
+        incognito=True,
+    )
+    assert "error" not in result
+    # The fallback must use the configured free provider, not the unconfigured spec.
+    assert calls["args"] == ("pollinations:flux", "a red cube")
+    assert result["image_model"] == "pollinations:flux"
+    assert result["image_prompt"] == "a red cube"
+    assert result["image_size"] == "1024x1024"
+    assert result["image_id"] is None
+    assert result["image_url"].startswith("data:image/png;base64,")
+    assert base64.b64decode(result["image_url"].split(",", 1)[1]) == b"fallback-image-bytes"
