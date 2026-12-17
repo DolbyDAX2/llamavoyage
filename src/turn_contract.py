@@ -661,6 +661,9 @@ _MEDIA_REQUESTS = tuple(
          r"(?:(?:an?|the|new)\s+)*(?:images?|pictures?|illustrations?)\b"),
         ("image_generation", r"(?:.*?\b)?(?:görseli?|resmi?|fotoğrafı?|illüstrasyonu?)\s+"
          r"(?:oluştur|üret|çiz|yap|hazırla)\b"),
+        ("image_generation", r"(?:.*?\b)?(?:bir|başka|yeni|sadece|tek)\s+(?:\S+\s+){0,6}"
+         r"(?:görsel(?:i|ini)?|resim|resm(?:i|ini)|fotoğraf(?:ı|ını)?|illüstrasyon(?:u|unu)?)\b"),
+        ("image_generation", r"(?:.*?\b)?(?:görsel|görseli|görselini|illüstrasyon)\b"),
         ("image_editing", r"upscale\b.{0,100}\b(?:images?|pictures?|photos?)\b"),
         ("image_editing", r"remove\s+(?:the\s+)?background\s+(?:from|of)\b"
          r".{0,100}\b(?:images?|pictures?|photos?)\b"),
