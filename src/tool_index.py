@@ -545,6 +545,15 @@ class ToolIndex:
                    "make it light", "make the ui", "switch theme", "change theme",
                    "dark mode", "light mode", "toggle"}):
             {"ui_control"},
+        # Image generation intent (English + Turkish) so prompts like
+        # "bana bir çiçek görseli oluştur" surface generate_image reliably.
+        frozenset({
+            "generate image", "create image", "create an image", "draw",
+            "illustration", "make a picture", "generate a picture",
+            "görsel", "görseli", "resim", "resmi", "fotoğraf", "çiz",
+            "illustrasyon", "generate_image",
+        }):
+            {"generate_image"},
         # Cookbook / model serving intent — user says "kill cookbook",
         # "stop the model", "what's running", etc.
         frozenset({"cookbook", "kill cookbook", "stop cookbook",
