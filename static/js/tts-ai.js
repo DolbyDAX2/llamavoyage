@@ -190,10 +190,19 @@ class AITTSManager {
         try {
             const audioUrl = await this.synthesize(text);
 
-            this.currentAudio = new Audio(audioUrl);
-            await this.currentAudio.play();
+            const audio = new Audio(audioUrl);
+            this.currentAudio = audio;
+            const clearPlayback = () => {
+                if (this.currentAudio === audio) {
+                    this.isPlaying = false;
+                    this.currentAudio = null;
+                }
+            };
+            audio.addEventListener('ended', clearPlayback, { once: true });
+            audio.addEventListener('error', clearPlayback, { once: true });
+            await audio.play();
             this.isPlaying = true;
-            // Note: onended should be set by the caller (addAITTSButton)
+            // Note: onended can still be set by the caller (addAITTSButton)
             // to reset button state when audio finishes
 
         } catch (error) {

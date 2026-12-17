@@ -11,6 +11,30 @@ from typing import Optional, Dict, Any
 logger = logging.getLogger(__name__)
 
 
+_WHISPER_SILENCE_HALLUCINATIONS = frozenset({
+    "izlediğiniz için teşekkür ederim",
+    "izlediğiniz için teşekkürler",
+    "dinlediğiniz için teşekkür ederim",
+    "abone olmayı unutmayın",
+    "altyazı m.k",
+    "thank you for watching",
+    "thanks for watching",
+    "thanks for listening",
+    "please subscribe",
+})
+
+
+def _strip_whisper_hallucination(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return text
+    cleaned = text.strip()
+    normalized = cleaned.rstrip(".!?,… ").lower().replace("\u0307", "")
+    if normalized in _WHISPER_SILENCE_HALLUCINATIONS:
+        logger.info("Filtered Whisper silence hallucination: %r", cleaned)
+        return ""
+    return cleaned
+
+
 class STTService:
     """Multi-provider STT service.
 
@@ -165,10 +189,10 @@ class STTService:
             return None
 
         if provider == "local":
-            return self._transcribe_local(audio_bytes, language)
+            return _strip_whisper_hallucination(self._transcribe_local(audio_bytes, language))
         elif provider.startswith("endpoint:"):
             endpoint_id = provider.split(":", 1)[1]
-            return self._transcribe_api(audio_bytes, endpoint_id, model, language)
+            return _strip_whisper_hallucination(self._transcribe_api(audio_bytes, endpoint_id, model, language))
         else:
             logger.error(f"Unknown STT provider: {provider}")
             return None

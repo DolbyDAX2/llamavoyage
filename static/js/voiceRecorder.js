@@ -83,8 +83,10 @@ function _startSilenceMonitor(stream, silenceMs, onSilence) {
 
     const buf = new Uint8Array(analyser.fftSize);
     let speechDetected = false;
+    let voicedSince = 0;
     let lastSpeechAt = performance.now();
-    const threshold = 0.022;
+    const threshold = 0.025;
+    const minSpeechMs = 180;
     const waitMs = Number(silenceMs) > 0 ? Number(silenceMs) : 1500;
 
     _vadTimer = setInterval(() => {
@@ -101,11 +103,17 @@ function _startSilenceMonitor(stream, silenceMs, onSilence) {
       const rms = Math.sqrt(sum / buf.length);
       const now = performance.now();
       if (rms > threshold) {
-        speechDetected = true;
-        lastSpeechAt = now;
-      } else if (speechDetected && now - lastSpeechAt >= waitMs) {
-        _stopSilenceMonitor();
-        onSilence();
+        if (!voicedSince) voicedSince = now;
+        if (!speechDetected && now - voicedSince >= minSpeechMs) {
+          speechDetected = true;
+        }
+        if (speechDetected) lastSpeechAt = now;
+      } else {
+        voicedSince = 0;
+        if (speechDetected && now - lastSpeechAt >= waitMs) {
+          _stopSilenceMonitor();
+          onSilence();
+        }
       }
     }, 50);
   } catch (e) {

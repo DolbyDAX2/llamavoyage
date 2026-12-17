@@ -246,8 +246,10 @@ async function speakReply(text) {
   if (!tts || typeof tts.play !== 'function') return;
 
   // Streaming TTS may already be voicing this reply — don't restart it.
+  // Also guard against stale ended audio elements if isPlaying wasn't cleared.
   let playPromise = null;
-  if (!tts.isPlaying) {
+  const staleEnded = tts.isPlaying && tts.currentAudio && tts.currentAudio.ended;
+  if (!tts.isPlaying || staleEnded) {
     try {
       playPromise = tts.play(text);
     } catch {
