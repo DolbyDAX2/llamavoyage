@@ -52,10 +52,73 @@ function formatTime(seconds) {
   return `${mins}:${secs}`;
 }
 
+let _vadTimer = null;
+let _vadCtx = null;
+
+function _stopSilenceMonitor() {
+  if (_vadTimer) {
+    clearInterval(_vadTimer);
+    _vadTimer = null;
+  }
+  if (_vadCtx) {
+    try {
+      if (_vadCtx.state !== 'closed') _vadCtx.close();
+    } catch { /* ignore */ }
+    _vadCtx = null;
+  }
+}
+
+function _startSilenceMonitor(stream, silenceMs, onSilence) {
+  _stopSilenceMonitor();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    _vadCtx = ctx;
+
+    const buf = new Uint8Array(analyser.fftSize);
+    let speechDetected = false;
+    let lastSpeechAt = performance.now();
+    const threshold = 0.022;
+    const waitMs = Number(silenceMs) > 0 ? Number(silenceMs) : 1500;
+
+    _vadTimer = setInterval(() => {
+      if (!isRecording || !mediaRecorder || mediaRecorder.state !== 'recording') {
+        _stopSilenceMonitor();
+        return;
+      }
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / buf.length);
+      const now = performance.now();
+      if (rms > threshold) {
+        speechDetected = true;
+        lastSpeechAt = now;
+      } else if (speechDetected && now - lastSpeechAt >= waitMs) {
+        _stopSilenceMonitor();
+        onSilence();
+      }
+    }, 50);
+  } catch (e) {
+    console.warn('VAD silence monitor unavailable:', e);
+    _stopSilenceMonitor();
+  }
+}
+
 /**
  * Reset UI state after recording ends
  */
 function _resetRecordingUI() {
+  _stopSilenceMonitor();
   isRecording = false;
   if (recordingInterval) {
     clearInterval(recordingInterval);
@@ -158,7 +221,7 @@ function insertTranscription(text, showToast) {
 /**
  * Start voice recording
  */
-export function startRecording(onFileCreated, showToast, showError) {
+export function startRecording(onFileCreated, showToast, showError, options = {}) {
   // Check for secure context (getUserMedia requires HTTPS or localhost)
   if (!window.isSecureContext) {
     if (showError) showError('Microphone requires HTTPS. Use a reverse proxy with SSL or access via localhost.');
@@ -191,6 +254,7 @@ export function startRecording(onFileCreated, showToast, showError) {
       };
 
       mediaRecorder.onstop = async () => {
+        _stopSilenceMonitor();
         stream.getTracks().forEach(track => track.stop());
 
         const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
@@ -240,6 +304,12 @@ export function startRecording(onFileCreated, showToast, showError) {
       // Start browser STT if that's the provider
       if (_sttProvider === 'browser') {
         startBrowserSTT();
+      }
+
+      if (options && options.autoStopOnSilence) {
+        _startSilenceMonitor(stream, options.silenceMs || 1500, () => {
+          stopRecording();
+        });
       }
 
       if (showToast) {

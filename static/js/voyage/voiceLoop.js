@@ -170,6 +170,7 @@ function startTurn() {
         }
       } catch { /* non-fatal */ }
     },
+    { autoStopOnSilence: true, silenceMs: 1500 },
   );
 }
 
