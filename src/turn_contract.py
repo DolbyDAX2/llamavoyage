@@ -962,7 +962,15 @@ def standalone_code_request(message: str) -> bool:
 def image_edit_followup(message: str, history: Iterable, *, image_attachment=False) -> bool:
     """A scene revision follows a successful image, not an unrelated old image."""
     text = _normalize_request_lead(message)
-    if not re.match(r'^' + _REQUEST_PREFIX + r'(?:add|remove|change|replace|edit|adjust|make|turn|put)\b', text, re.I):
+    _en_edit = bool(re.match(
+        r'^' + _REQUEST_PREFIX + r'(?:add|remove|change|replace|edit|adjust|make|turn|put)\b',
+        text, re.I,
+    ))
+    _tr_edit = bool(re.search(
+        r'\b(?:ekle|koy|tutsun|giysin|taksın|değiştir|kaldır|çıkar|düzenle|dönüştür|çevir|olsun)\b',
+        text, re.I,
+    ))
+    if not (_en_edit or _tr_edit):
         return False
     if image_creation_tools(text) or creation_container_tool(text):
         return False
