@@ -184,3 +184,36 @@ async def test_approved_write_without_a_workspace_lands_in_the_agent_workspace(a
     finally:
         if os.path.exists(written):
             os.remove(written)
+
+
+@pytest.mark.parametrize("pass_missing_authority", [True, False],
+                         ids=["explicit-missing-authority", "omitted-authority"])
+async def test_ungranted_bash_exact_approval_runs_inside_bound_request_authority(
+        tmp_path, pass_missing_authority):
+    """stream_agent_loop binds the request authority for the whole turn and runs
+    tool blocks without re-passing it (request_authority=MISSING_AUTHORITY or
+    omitted). An approved ungranted bash inside that bound context must run via
+    its exact claim instead of tripping the inherited-admission refusal
+    ("Producer operation has no request admission or exact claim", inherited=True)."""
+    from src import tool_execution as execution
+    from src.agent_runtime.authority import MISSING_AUTHORITY, bind_request_authority
+
+    authority = _authority(tmp_path, "get_workspace")
+    assert authority.launch_scopes == ()
+    _, exact = _approve(authority, "bash", "printf approved-inside-bound-turn")
+
+    kwargs = dict(owner=authority.owner, session_id=authority.session_id,
+                  workspace=authority.workspace, exact_approval=exact,
+                  security_context=ToolRunSecurityContext(
+                      external_untrusted_context_seen=True))
+    if pass_missing_authority:
+        kwargs["request_authority"] = MISSING_AUTHORITY
+
+    with bind_request_authority(authority):
+        description, result = await execution.execute_tool_block(
+            ToolBlock("bash", "printf approved-inside-bound-turn"), **kwargs)
+
+    assert result.get("failure_kind") != "resource_identity_denied", result
+    assert result.get("blocked") is not True, result
+    assert result.get("exit_code") == 0, result
+    assert "approved-inside-bound-turn" in str(result.get("output", "")) + description
