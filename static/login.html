@@ -317,6 +317,11 @@
       </div>
     </div>
 
+    <div id="referralGroup" style="display:none">
+      <label for="referralAnswer">En sevdiğiniz Yurt Yönetim Memuru kimdir?</label>
+      <input id="referralAnswer" name="referralAnswer" type="text" autocomplete="off" placeholder="Cevabınız...">
+    </div>
+
     <button type="submit" id="submitBtn">Sign In</button>
   </form>
 
@@ -352,6 +357,8 @@
   const errEl = document.getElementById('error');
   const setupNote = document.getElementById('setupNote');
   const confirmGroup = document.getElementById('confirmGroup');
+  const referralGroup = document.getElementById('referralGroup');
+  const referralInput = document.getElementById('referralAnswer');
   const submitBtn = document.getElementById('submitBtn');
   const toggleArea = document.getElementById('toggleArea');
   const toggleLink = document.getElementById('toggleLink');
@@ -413,12 +420,14 @@
       setupNote.textContent = 'First-time setup — create your admin account';
       setupNote.style.display = 'block';
       confirmGroup.style.display = 'block';
+      if (referralGroup) referralGroup.style.display = 'none';
       submitBtn.textContent = 'Create Admin Account';
       toggleArea.style.display = 'none';
       rememberToggle.style.display = 'none';
     } else if (m === 'signup') {
       setupNote.style.display = 'none';
       confirmGroup.style.display = 'block';
+      if (referralGroup) referralGroup.style.display = 'block';
       submitBtn.innerHTML = '<span style="position:relative;top:1px;">Create Account</span>';
       toggleArea.style.display = 'block';
       toggleText.textContent = 'Already have an account? ';
@@ -427,6 +436,7 @@
     } else {
       setupNote.style.display = 'none';
       confirmGroup.style.display = 'none';
+      if (referralGroup) referralGroup.style.display = 'none';
       submitBtn.textContent = 'Sign In';
       toggleArea.style.display = signupAllowed ? 'block' : 'none';
       toggleText.textContent = "Don't have an account? ";
@@ -516,6 +526,15 @@
         submitBtn.disabled = false;
         return;
       }
+      if (mode === 'signup') {
+        const refVal = referralInput ? referralInput.value.trim() : '';
+        if (!refVal) {
+          showAuthError('Referans sorusunu cevaplayın');
+          submitBtn.disabled = false;
+          if (referralInput) referralInput.focus();
+          return;
+        }
+      }
     }
 
     showSubmitWhirlpool();
@@ -523,12 +542,15 @@
     // Setup or signup first
     if (mode === 'setup' || mode === 'signup') {
       const endpoint = mode === 'setup' ? appUrl('/api/auth/setup') : appUrl('/api/auth/signup');
+      const payload = mode === 'signup'
+        ? { username, password, referral_answer: referralInput ? referralInput.value.trim() : '' }
+        : { username, password };
       try {
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ username, password })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Account creation failed');

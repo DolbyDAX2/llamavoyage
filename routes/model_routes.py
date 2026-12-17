@@ -2052,17 +2052,35 @@ def setup_model_routes(model_discovery):
         ]
         return {"hosts": [], "items": items}
 
-    def _public_model_result(result: dict) -> dict:
-        """Strip foreground-only cache metadata from the ordinary picker feed."""
-
+    def _public_model_result(result: dict, allowed_models=None) -> dict:
+        """Strip foreground-only cache metadata and enforce per-user model allowlist."""
+        if allowed_models is not None and not allowed_models:
+            return {"hosts": [], "items": []}
+        allowed_norm = (
+            {str(m).strip().casefold() for m in allowed_models if isinstance(m, str) and m.strip()}
+            if allowed_models is not None
+            else None
+        )
         items = []
         for source in result.get("items", []):
             if not isinstance(source, dict):
                 continue
             item = dict(source)
             item.pop("_foreground_model_catalog_unknown", None)
+            if allowed_norm is not None:
+                for key, display_key in (
+                    ("models", "models_display"),
+                    ("models_extra", "models_extra_display"),
+                ):
+                    models = item.get(key) if isinstance(item.get(key), list) else []
+                    filtered = [m for m in models if str(m).strip().casefold() in allowed_norm]
+                    item[key] = filtered
+                    item[display_key] = [_model_display_name(m) for m in filtered]
+                if not item.get("models") and not item.get("models_extra"):
+                    continue
             items.append(item)
-        return {"hosts": result.get("hosts", []), "items": items}
+        hosts = result.get("hosts", []) if allowed_norm is None else []
+        return {"hosts": hosts, "items": items}
 
     @router.get("/models")
     def api_models(
@@ -2131,8 +2149,8 @@ def setup_model_routes(model_discovery):
                 else:
                     result = _fetch_models(owner=owner, is_admin=catalog_is_admin)
                     _models_cache[_cache_key] = {"data": result, "time": _time.time()}
+        allowed_models = _foreground_catalog_allowed_models(request, owner)
         if foreground_fallback:
-            allowed_models = _foreground_catalog_allowed_models(request, owner)
             if allowed_models is not None and not allowed_models:
                 return {"hosts": [], "items": []}
             return _foreground_catalog_result(
@@ -2140,7 +2158,7 @@ def setup_model_routes(model_discovery):
                 allowed_models,
                 owner,
             )
-        return _public_model_result(result)
+        return _public_model_result(result, allowed_models=allowed_models)
 
     # Brief cache for local-probe results so picker-open doesn't hammer
     # endpoint health checks every time. 8s TTL — long enough to amortize cost,

@@ -59,6 +59,7 @@ class SetupRequest(BaseModel):
 class SignupRequest(BaseModel):
     username: str
     password: str
+    referral_answer: str = ""
 
 
 class ChangePasswordRequest(BaseModel):
@@ -183,6 +184,10 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(400, "Run setup first")
         if not auth_manager.signup_enabled:
             raise HTTPException(403, "Registration is disabled. Ask an admin for an account.")
+        expected_referral = os.environ.get("LLAMAVOYAGE_SIGNUP_REFERRAL_ANSWER", "Fatih").strip().replace("\u0307", "").casefold()
+        given_referral = (body.referral_answer or "").strip().lower().replace("\u0307", "").casefold()
+        if not expected_referral or given_referral != expected_referral:
+            raise HTTPException(403, "Referans sorusunun cevabı yanlış.")
         if len(body.password) < PASSWORD_MIN_LENGTH:
             raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
         if len(body.password.encode("utf-8")) > 72:
