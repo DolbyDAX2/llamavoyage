@@ -1751,6 +1751,13 @@
                   <option value="high">High (best quality)</option>
                 </select>
               </div>
+              <div style="display:flex;flex-direction:column;gap:0.35rem;">
+                <div style="display:flex;align-items:center;gap:0.75rem;">
+                  <label class="settings-label" for="set-imgFallbackSelect">Fallbacks</label>
+                  <select id="set-imgFallbackSelect" class="settings-select"><option value="">+ Add fallback model/account...</option></select>
+                </div>
+                <div id="set-imgFallbackList" style="display:flex;flex-direction:column;gap:4px;padding-left:0.25rem;"></div>
+              </div>
               <div id="set-imgCfCredsRow" style="display:none;flex-direction:column;gap:0.4rem;">
                 <div style="display:flex;align-items:center;gap:0.75rem;">
                   <label class="settings-label" for="set-cfAccountIdInput">CF Account ID</label>

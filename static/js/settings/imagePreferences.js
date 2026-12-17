@@ -1,6 +1,6 @@
 import { invalidateSettings } from '../appConfig.js';
 
-const USER_PREFERENCE_KEYS = ['image_model', 'image_edit_model', 'image_quality'];
+const USER_PREFERENCE_KEYS = ['image_model', 'image_edit_model', 'image_quality', 'image_model_fallbacks'];
 
 export async function readImagePreferences() {
   const [prefsRes, settingsRes] = await Promise.all([
@@ -15,6 +15,9 @@ export async function readImagePreferences() {
     image_model: prefs?.image_model || settings?.image_model || '',
     image_edit_model: prefs?.image_edit_model || settings?.image_edit_model || '',
     image_quality: prefs?.image_quality || settings?.image_quality || 'medium',
+    image_model_fallbacks: Array.isArray(prefs?.image_model_fallbacks)
+      ? prefs.image_model_fallbacks
+      : (Array.isArray(settings?.image_model_fallbacks) ? settings.image_model_fallbacks : []),
   };
 }
 

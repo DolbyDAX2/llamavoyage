@@ -13,6 +13,8 @@ export async function initImageSettings({ restricted = () => false } = {}) {
   const modelSel = el('set-imgModelSelect');
   const editModelSel = el('set-imgEditModelSelect');
   const qualSel = el('set-imgQualitySelect');
+  const fallbackSel = el('set-imgFallbackSelect');
+  const fallbackListEl = el('set-imgFallbackList');
   const cfCredsRow = el('set-imgCfCredsRow');
   const cfAccountInput = el('set-cfAccountIdInput');
   const cfTokenInput = el('set-cfApiTokenInput');
@@ -31,50 +33,122 @@ export async function initImageSettings({ restricted = () => false } = {}) {
         console.warn('[settings] unexpected response from /api/model-endpoints: HTTP ' + res.status);
       }
     }
-    const imageModels = new Set();
-    const editModels = new Set();
+    const imageChoices = []; // { value, label, modelId }
+    const editChoices = [];
+    const seenValues = new Set();
+    const seenEditValues = new Set();
     (Array.isArray(endpoints) ? endpoints : []).forEach(endpoint => {
       if (!endpoint.is_enabled || !endpoint.online) return;
+      const epName = endpoint.name || endpoint.id || 'Endpoint';
       (Array.isArray(endpoint.models) ? endpoint.models : []).forEach(modelId => {
-        if (modelId && modelCaps(modelId, '', endpoint.model_type).gen) imageModels.add(String(modelId));
-        if (modelId && modelCaps(modelId, '', endpoint.model_type).inpaint) editModels.add(String(modelId));
+        if (!modelId) return;
+        const mid = String(modelId);
+        const caps = modelCaps(mid, epName, endpoint.model_type);
+        const val = endpoint.id ? `endpoint:${endpoint.id}::${mid}` : mid;
+        const label = endpoint.id ? `${mid} (${epName})` : mid;
+        if (caps.gen && !seenValues.has(val)) {
+          seenValues.add(val);
+          imageChoices.push({ value: val, label, modelId: mid });
+        }
+        if (caps.inpaint && !seenEditValues.has(val)) {
+          seenEditValues.add(val);
+          editChoices.push({ value: val, label, modelId: mid });
+        }
       });
     });
-    modelSel.length = 1;
     const freeBuiltins = [
       ['pollinations:flux', 'Pollinations (Free, no key) — flux'],
       ['pollinations:turbo', 'Pollinations (Free, no key) — turbo'],
       ['cloudflare:@cf/black-forest-labs/flux-1-schnell', 'Cloudflare Workers AI — FLUX.1 Schnell'],
       ['cloudflare:@cf/stabilityai/stable-diffusion-xl-base-1.0', 'Cloudflare Workers AI — SDXL Base'],
     ];
+    modelSel.length = 1;
+    if (fallbackSel) fallbackSel.length = 1;
     freeBuiltins.forEach(([val, label]) => {
       const opt = document.createElement('option');
       opt.value = val;
       opt.textContent = label;
       modelSel.appendChild(opt);
+      if (fallbackSel) fallbackSel.appendChild(opt.cloneNode(true));
     });
-    sortModelIds(Array.from(imageModels)).forEach(mid => {
+    imageChoices.sort((a, b) => a.label.localeCompare(b.label)).forEach(ch => {
       const opt = document.createElement('option');
-      opt.value = mid;
-      opt.textContent = mid;
+      opt.value = ch.value;
+      opt.textContent = ch.label;
       modelSel.appendChild(opt);
+      if (fallbackSel) fallbackSel.appendChild(opt.cloneNode(true));
     });
     if (editModelSel) {
       editModelSel.length = 1;
-      for (const mid of sortModelIds(Array.from(editModels))) {
+      editChoices.sort((a, b) => a.label.localeCompare(b.label)).forEach(ch => {
         const option = document.createElement('option');
-        option.value = mid;
-        option.textContent = mid;
+        option.value = ch.value;
+        option.textContent = ch.label;
         editModelSel.appendChild(option);
-      }
+      });
     }
   } catch (e) { console.warn('Failed to load models for image settings', e); }
+  function _selectCompat(selectEl, rawValue) {
+    if (!selectEl) return;
+    const val = rawValue || '';
+    selectEl.value = val;
+    if (val && selectEl.value !== val) {
+      const suffix = '::' + val;
+      const match = Array.from(selectEl.options).find(o => o.value.endsWith(suffix));
+      if (match) selectEl.value = match.value;
+    }
+  }
+
+  function _labelForValue(val) {
+    if (!modelSel) return val;
+    const opt = Array.from(modelSel.options).find(o => o.value === val);
+    return opt ? opt.textContent : val;
+  }
+
+  let fallbacks = [];
+  function renderFallbacks() {
+    if (!fallbackListEl) return;
+    fallbackListEl.innerHTML = '';
+    if (!fallbacks.length) {
+      const empty = document.createElement('span');
+      empty.style.cssText = 'font-size:11px;opacity:0.45;';
+      empty.textContent = 'No fallbacks configured';
+      fallbackListEl.appendChild(empty);
+      return;
+    }
+    fallbacks.forEach((val, idx) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 8px;border-radius:6px;background:color-mix(in srgb, var(--fg) 5%, transparent);';
+      const badge = document.createElement('span');
+      badge.style.cssText = 'opacity:0.5;font-size:11px;';
+      badge.textContent = `${idx + 1}.`;
+      const lbl = document.createElement('span');
+      lbl.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      lbl.textContent = _labelForValue(val);
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'admin-btn-sm';
+      rm.textContent = '×';
+      rm.title = 'Remove fallback';
+      rm.style.cssText = 'padding:1px 7px;font-size:12px;';
+      rm.addEventListener('click', () => {
+        fallbacks.splice(idx, 1);
+        renderFallbacks();
+        saveModelPreferences();
+      });
+      row.append(badge, lbl, rm);
+      fallbackListEl.appendChild(row);
+    });
+  }
+
   let currentEnabled = enabledToggle ? enabledToggle.checked : false;
   try {
     const settings = await readImagePreferences();
-    if (modelSel && 'image_model' in settings) modelSel.value = settings.image_model || '';
-    if (editModelSel && 'image_edit_model' in settings) editModelSel.value = settings.image_edit_model || '';
+    if (modelSel && 'image_model' in settings) _selectCompat(modelSel, settings.image_model);
+    if (editModelSel && 'image_edit_model' in settings) _selectCompat(editModelSel, settings.image_edit_model);
     if (qualSel && 'image_quality' in settings) qualSel.value = settings.image_quality || 'medium';
+    if (Array.isArray(settings.image_model_fallbacks)) fallbacks = settings.image_model_fallbacks.filter(Boolean);
+    renderFallbacks();
     if (cfAccountInput && 'cf_account_id' in settings) cfAccountInput.value = settings.cf_account_id || '';
     if (cfTokenInput && 'cf_api_token' in settings && settings.cf_api_token) cfTokenInput.placeholder = '•••••••• (saved)';
     if (enabledToggle) {
@@ -91,7 +165,9 @@ export async function initImageSettings({ restricted = () => false } = {}) {
   }
   function syncCfCredsVisibility() {
     if (!cfCredsRow || !modelSel) return;
-    cfCredsRow.style.display = (modelSel.value || '').startsWith('cloudflare') ? 'flex' : 'none';
+    const primaryCf = (modelSel.value || '').startsWith('cloudflare');
+    const fallbackCf = fallbacks.some(v => String(v || '').startsWith('cloudflare'));
+    cfCredsRow.style.display = (primaryCf || fallbackCf) ? 'flex' : 'none';
   }
   syncCfCredsVisibility();
   syncImgDisabled();
@@ -124,6 +200,7 @@ export async function initImageSettings({ restricted = () => false } = {}) {
         image_model: modelSel ? modelSel.value : '',
         image_edit_model: editModelSel?.value || '',
         image_quality: qualSel ? qualSel.value : 'medium',
+        image_model_fallbacks: fallbacks.slice(),
       };
       if (cfAccountInput && checkIsAdmin()) payload.cf_account_id = cfAccountInput.value.trim();
       if (cfTokenInput && checkIsAdmin() && cfTokenInput.value.trim()) payload.cf_api_token = cfTokenInput.value.trim();
@@ -186,6 +263,16 @@ export async function initImageSettings({ restricted = () => false } = {}) {
   if (modelSel) modelSel.addEventListener('change', saveModelPreferences);
   if (editModelSel) editModelSel.addEventListener('change', saveModelPreferences);
   if (qualSel) qualSel.addEventListener('change', saveModelPreferences);
+  if (fallbackSel) {
+    fallbackSel.addEventListener('change', () => {
+      const picked = fallbackSel.value;
+      fallbackSel.value = '';
+      if (!picked || fallbacks.includes(picked)) return;
+      fallbacks.push(picked);
+      renderFallbacks();
+      saveModelPreferences();
+    });
+  }
   if (cfAccountInput) cfAccountInput.addEventListener('change', saveModelPreferences);
   if (cfTokenInput) cfTokenInput.addEventListener('change', saveModelPreferences);
   if (enabledToggle) {

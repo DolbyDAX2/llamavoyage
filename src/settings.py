@@ -48,6 +48,7 @@ DEFAULT_SETTINGS = {
     "image_model": "",
     "image_edit_model": "",
     "image_quality": "medium",
+    "image_model_fallbacks": [],
     "cf_account_id": "",
     "cf_api_token": "",
     # Optional editor planner/caption endpoints. Empty uses configured chat
@@ -294,6 +295,7 @@ def is_setting_overridden(key: str) -> bool:
 _PER_USER_KEYS = {
     "vision_model", "vision_enabled", "vision_model_fallbacks",
     "image_model", "image_edit_model", "image_gen_enabled", "image_quality",
+    "image_model_fallbacks",
     # Default chat endpoint / model — without per-user resolution every new
     # account inherited whatever the most-recent admin picked, which then
     # got injected into the chat composer on first open.

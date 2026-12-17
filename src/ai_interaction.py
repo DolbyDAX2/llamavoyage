@@ -1394,23 +1394,51 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
 
     async def _resolve_image_model(model_name: str):
         def _call():
+            from src.image_fallback import parse_endpoint_model_spec, resolve_endpoint_model_runtime
+            ep_id, inner_mid = parse_endpoint_model_spec(model_name)
+            if ep_id:
+                return resolve_endpoint_model_runtime(ep_id, inner_mid, owner=owner)
             # Try a plain by-name lookup first. Gateway endpoints (OpenRouter)
             # register as `llm` yet serve image models, and the image-typed
             # query's last-resort fallback would otherwise hijack a cloud model
             # onto the local image endpoint (gpt-5-image -> qwen-image-edit).
             try:
-                return _resolve_model(model_name, owner=owner)
+                return _resolve_model(inner_mid, owner=owner)
             except ValueError:
                 pass
             try:
-                return _resolve_model(model_name, owner=owner, model_type="image")
+                return _resolve_model(inner_mid, owner=owner, model_type="image")
             except TypeError as exc:
                 if "model_type" not in str(exc):
                     raise
-                return _resolve_model(model_name, owner=owner)
+                return _resolve_model(inner_mid, owner=owner)
         return await asyncio.to_thread(_call)
 
+    from src.image_fallback import build_image_candidate_specs
+    _configured_img = get_user_setting("image_model", owner=owner, default="") or _settings.get("image_model", "") or ""
+    _img_fallbacks = get_user_setting("image_model_fallbacks", owner=owner, default=None)
+    if not isinstance(_img_fallbacks, list):
+        _img_fallbacks = _settings.get("image_model_fallbacks") or []
+    _candidate_specs = build_image_candidate_specs(model_spec, _configured_img, _img_fallbacks)
+
+    from src.antigravity_subscription import is_antigravity_subscription_base, generate_antigravity_image
+
+    async def _try_non_openai_spec(spec: str) -> Optional[Dict]:
+        if is_free_image_model(spec):
+            return await _run_free_image(spec)
+        try:
+            _u, _mid, _hdrs = await _resolve_image_model(spec)
+        except ValueError:
+            return None
+        if is_antigravity_subscription_base(_u):
+            _tok = (_hdrs.get("Authorization") or "").removeprefix("Bearer ").strip()
+            _ag_bytes = await generate_antigravity_image(_u, _tok, _mid, prompt)
+            return await _store_generated_bytes(_ag_bytes, _mid)
+        return None
+
     # Resolve the model to find the right endpoint
+    url = model_id = headers = None
+    _last_err: Optional[str] = None
     try:
         try:
             url, model_id, headers = await _resolve_image_model(model_spec)
@@ -1422,28 +1450,39 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
             ):
                 raise
             url, model_id, headers = await asyncio.to_thread(_resolve_model, model_spec, owner=owner)
-    except ValueError:
-        _configured_img = get_user_setting("image_model", owner=owner, default="") or _settings.get("image_model", "") or ""
-        if is_free_image_model(_configured_img):
-            return await _run_free_image(_configured_img)
-        if _configured_img and _configured_img != model_spec:
-            try:
-                url, model_id, headers = await _resolve_image_model(_configured_img)
-            except ValueError:
-                return {"error": f"No endpoint found with image model '{model_spec}'. "
-                        "Configure an OpenAI-compatible endpoint with image generation support."}
-        else:
-            return {"error": f"No endpoint found with image model '{model_spec}'. "
-                    "Configure an OpenAI-compatible endpoint with image generation support."}
+    except ValueError as exc:
+        _last_err = str(exc)
 
-    from src.antigravity_subscription import is_antigravity_subscription_base, generate_antigravity_image
-    if is_antigravity_subscription_base(url):
+    if url and is_antigravity_subscription_base(url):
         _ag_token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
         try:
             _ag_bytes = await generate_antigravity_image(url, _ag_token, model_id, prompt)
             return await _store_generated_bytes(_ag_bytes, model_id)
         except Exception as _ag_err:
-            return {"error": f"Antigravity image generation error: {_ag_err}"}
+            _last_err = f"Antigravity image generation error: {_ag_err}"
+            url = None
+
+    if not url:
+        for _cand in _candidate_specs:
+            if _cand == model_spec and _last_err:
+                continue
+            try:
+                _res = await _try_non_openai_spec(_cand)
+                if _res and not _res.get("error"):
+                    return _res
+                if _res and _res.get("error"):
+                    _last_err = _res["error"]
+                    continue
+                url, model_id, headers = await _resolve_image_model(_cand)
+                break
+            except Exception as _cand_err:
+                _last_err = str(_cand_err)
+                continue
+        if not url:
+            return {"error": _last_err or (
+                f"No endpoint found with image model '{model_spec}'. "
+                "Configure an OpenAI-compatible endpoint with image generation support."
+            )}
 
     # Detect if this is a GPT image model vs DALL-E vs local diffusion
     _model_leaf = model_id_leaf(model_id)
@@ -1661,24 +1700,40 @@ async def do_edit_image(
     if not model_spec:
         return {"error": "No image model selected for image editing"}
 
-    try:
+    async def _resolve_edit_spec(spec_name: str):
+        def _call():
+            from src.image_fallback import parse_endpoint_model_spec, resolve_endpoint_model_runtime
+            ep_id, inner_mid = parse_endpoint_model_spec(spec_name)
+            if ep_id:
+                return resolve_endpoint_model_runtime(ep_id, inner_mid, owner=owner)
+            try:
+                return _resolve_model(inner_mid, owner=owner)
+            except ValueError:
+                pass
+            try:
+                return _resolve_model(inner_mid, owner=owner, model_type="image")
+            except TypeError as exc:
+                if "model_type" not in str(exc):
+                    raise
+                return _resolve_model(inner_mid, owner=owner)
+        return await asyncio.to_thread(_call)
+
+    from src.image_fallback import build_image_candidate_specs
+    _edit_fallbacks = get_user_setting("image_model_fallbacks", owner=owner, default=None)
+    if not isinstance(_edit_fallbacks, list):
+        _edit_fallbacks = _settings.get("image_model_fallbacks") or []
+    _edit_candidates = build_image_candidate_specs(model_spec, "", _edit_fallbacks)
+
+    url = model_id = headers = None
+    _edit_last_err: Optional[str] = None
+    for _ecand in _edit_candidates:
         try:
-            def _call():
-                try:
-                    return _resolve_model(model_spec, owner=owner)
-                except ValueError:
-                    pass
-                try:
-                    return _resolve_model(model_spec, owner=owner, model_type="image")
-                except TypeError as exc:
-                    if "model_type" not in str(exc):
-                        raise
-                    return _resolve_model(model_spec, owner=owner)
-            url, model_id, headers = await asyncio.to_thread(_call)
-        except ValueError:
-            url, model_id, headers = await asyncio.to_thread(_resolve_model, model_spec, owner=owner)
-    except ValueError:
-        return {"error": f"No endpoint found with image model '{model_spec}'."}
+            url, model_id, headers = await _resolve_edit_spec(_ecand)
+            break
+        except ValueError as exc:
+            _edit_last_err = str(exc)
+    if not url:
+        return {"error": _edit_last_err or f"No endpoint found with image model '{model_spec}'."}
 
     requested_edit_size = size
     if not size or size == "auto":
@@ -1754,24 +1809,36 @@ async def do_edit_image(
 
     from src.antigravity_subscription import is_antigravity_subscription_base, generate_antigravity_image
     if is_antigravity_subscription_base(url):
-        _ag_token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-        try:
-            _ag_bytes = await generate_antigravity_image(
-                url, _ag_token, model_id, prompt,
-                input_image_bytes=path.read_bytes(), input_mime=mime,
-            )
-            image_url, image_id = _save_image_bytes(_ag_bytes)
-            return {
-                "results": f"Edited image for: {prompt[:100]}",
-                "image_url": image_url,
-                "image_id": image_id or None,
-                "image_prompt": prompt,
-                "image_model": model_id,
-                "image_size": size,
-                "image_quality": payload["quality"],
-            }
-        except Exception as _ag_err:
-            return {"error": f"Antigravity image edit error: {_ag_err}"}
+        _edit_img_bytes = path.read_bytes()
+        for _ecand in _edit_candidates:
+            try:
+                _eu, _emid, _ehdrs = await _resolve_edit_spec(_ecand)
+            except ValueError as _ee:
+                _edit_last_err = str(_ee)
+                continue
+            if not is_antigravity_subscription_base(_eu):
+                continue
+            _ag_token = (_ehdrs.get("Authorization") or "").removeprefix("Bearer ").strip()
+            try:
+                _ag_bytes = await generate_antigravity_image(
+                    _eu, _ag_token, _emid, prompt,
+                    input_image_bytes=_edit_img_bytes, input_mime=mime,
+                )
+                model_id = _emid
+                image_url, image_id = _save_image_bytes(_ag_bytes)
+                return {
+                    "results": f"Edited image for: {prompt[:100]}",
+                    "image_url": image_url,
+                    "image_id": image_id or None,
+                    "image_prompt": prompt,
+                    "image_model": model_id,
+                    "image_size": size,
+                    "image_quality": payload["quality"],
+                }
+            except Exception as _ag_err:
+                _edit_last_err = f"Antigravity image edit error: {_ag_err}"
+                continue
+        return {"error": _edit_last_err or "Antigravity image edit failed."}
 
     async def _try_local_img2img_fallback(client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
         """Try Odysseus' local diffusion img2img endpoint.
