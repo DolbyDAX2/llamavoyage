@@ -63,3 +63,5 @@ croniter
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids
 # needing libpq-dev/pg_config on the host/image to compile it.
 psycopg2-binary
+# Lightweight online neural TTS (no ML weights / GPU needed)
+edge-tts>=7.0.0

@@ -19,6 +19,7 @@ let recordingInterval = null;
 // Browser STT state
 let _recognition = null;
 let _browserTranscript = '';
+let _browserSttError = '';
 
 // Cached STT provider — refreshed on settings change
 let _sttProvider = 'disabled';
@@ -79,6 +80,7 @@ function startBrowserSTT() {
   if (!SpeechRecognition) return;
 
   _browserTranscript = '';
+  _browserSttError = '';
   _recognition = new SpeechRecognition();
   _recognition.continuous = true;
   _recognition.interimResults = false;
@@ -96,6 +98,7 @@ function startBrowserSTT() {
 
   _recognition.onerror = (e) => {
     console.warn('Browser STT error:', e.error);
+    _browserSttError = e.error || 'unknown';
   };
 
   _recognition.start();
@@ -169,6 +172,12 @@ export function startRecording(onFileCreated, showToast, showError) {
     return;
   }
 
+  if (_sttProvider === 'browser' && !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+    if (showError) showError('Browser STT (Web Speech API) is not supported in this browser (e.g. Firefox/Zen). Use Chrome/Edge or switch STT Provider to Local / API.');
+    _resetRecordingUI();
+    return;
+  }
+
   audioChunks = [];
 
   navigator.mediaDevices.getUserMedia({ audio: true })
@@ -191,6 +200,8 @@ export function startRecording(onFileCreated, showToast, showError) {
           const transcript = stopBrowserSTT();
           if (transcript) {
             insertTranscription(transcript, showToast);
+          } else if (_browserSttError) {
+            if (showError) showError(`Browser STT failed (${_browserSttError}). Check browser speech support or switch STT Provider to Local / API.`);
           } else {
             if (showToast) showToast('No speech detected');
             const audioFile = new File([audioBlob], `voice-message-${Date.now()}.webm`, { type: 'audio/webm' });

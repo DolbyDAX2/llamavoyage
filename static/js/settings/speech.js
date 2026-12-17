@@ -14,6 +14,8 @@ export async function initTtsSettings({ restricted = () => false } = {}) {
   var voiceInput = el('set-ttsVoiceInput');
   var modelRow = el('set-ttsModelRow');
   var voiceRow = el('set-ttsVoiceRow');
+  var edgePresetRow = el('set-ttsEdgePresetRow');
+  var apiPresetRow = el('set-ttsApiPresetRow');
   var speedSelect = el('set-ttsSpeedSelect');
   var speedRow = el('set-ttsSpeedRow');
   var ttsMsg = el('set-ttsSettingsMsg');
@@ -28,6 +30,8 @@ export async function initTtsSettings({ restricted = () => false } = {}) {
     var prov = provSel.value;
     modelRow.style.display = prov.startsWith('endpoint:') ? 'flex' : 'none';
     voiceRow.style.display = prov === 'disabled' ? 'none' : 'flex';
+    if (edgePresetRow) edgePresetRow.style.display = prov === 'edge' ? 'flex' : 'none';
+    if (apiPresetRow) apiPresetRow.style.display = prov.startsWith('endpoint:') ? 'flex' : 'none';
     speedRow.style.display = prov === 'disabled' ? 'none' : 'flex';
     if (isEndpoint()) {
       modelSelect.style.display = ''; modelInput.style.display = 'none';
@@ -35,6 +39,9 @@ export async function initTtsSettings({ restricted = () => false } = {}) {
     } else {
       modelSelect.style.display = 'none'; modelInput.style.display = '';
       voiceSelect.style.display = 'none'; voiceInput.style.display = prov === 'disabled' ? 'none' : '';
+      if (prov === 'edge') voiceInput.placeholder = 'en-US-AriaNeural or tr-TR-EmelNeural';
+      else if (prov === 'local') voiceInput.placeholder = 'af_heart';
+      else if (prov === 'browser') voiceInput.placeholder = 'OS default voice';
     }
   }
 
@@ -94,11 +101,31 @@ export async function initTtsSettings({ restricted = () => false } = {}) {
   provSel.addEventListener('change', function() {
     var prov = provSel.value;
     if (prov === 'local') voiceInput.value = 'af_heart';
+    else if (prov === 'edge') {
+      if (!voiceInput.value || !voiceInput.value.includes('Neural')) voiceInput.value = 'en-US-AriaNeural';
+    }
     else if (isEndpoint()) { voiceSelect.value = 'alloy'; modelSelect.value = 'tts-1'; }
     else if (prov === 'browser') { voiceInput.value = ''; voiceInput.placeholder = 'OS default voice'; }
     updateVisibility();
-    saveTTS();
+    saveAndClearCache();
   });
+  if (edgePresetRow) {
+    edgePresetRow.querySelectorAll('[data-tts-edge-voice]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        voiceInput.value = btn.getAttribute('data-tts-edge-voice') || 'en-US-AriaNeural';
+        saveAndClearCache();
+      });
+    });
+  }
+  if (apiPresetRow) {
+    apiPresetRow.querySelectorAll('[data-tts-api-model]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        modelSelect.value = btn.getAttribute('data-tts-api-model') || 'tts-1';
+        voiceSelect.value = btn.getAttribute('data-tts-api-voice') || 'alloy';
+        saveAndClearCache();
+      });
+    });
+  }
   modelSelect.addEventListener('change', saveAndClearCache);
   modelInput.addEventListener('change', saveTTS);
   voiceSelect.addEventListener('change', saveAndClearCache);

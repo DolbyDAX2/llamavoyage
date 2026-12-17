@@ -4,6 +4,9 @@
 import io
 import os
 import wave
+import asyncio
+import concurrent.futures
+import importlib.util
 import logging
 import hashlib
 import httpx
@@ -71,6 +74,8 @@ class TTSService:
             return False
         if provider == "browser":
             return True  # handled client-side
+        if provider == "edge":
+            return importlib.util.find_spec("edge_tts") is not None
         if provider == "local":
             kokoro = self._get_kokoro()
             return kokoro is not None and kokoro.available
@@ -156,6 +161,47 @@ class TTSService:
             self._kokoro = _KokoroPipeline()
         return self._kokoro
 
+    # ── Edge TTS (free online, no API key) ──
+
+    @staticmethod
+    def _edge_rate(speed: float) -> str:
+        pct = int(round((speed - 1.0) * 100))
+        return f"{pct:+d}%"
+
+    def _synthesize_edge(self, text: str, voice: str, speed: float = 1.0) -> Optional[bytes]:
+        try:
+            import edge_tts
+        except ImportError:
+            logger.warning("edge-tts package is not installed (pip install edge-tts)")
+            return None
+
+        resolved_voice = (voice or "").strip()
+        if not resolved_voice or "Neural" not in resolved_voice:
+            resolved_voice = "en-US-AriaNeural"
+        rate = self._edge_rate(speed)
+
+        async def _run() -> bytes:
+            comm = edge_tts.Communicate(text, voice=resolved_voice, rate=rate)
+            chunks = []
+            async for msg in comm.stream():
+                if msg.get("type") == "audio" and msg.get("data"):
+                    chunks.append(msg["data"])
+            return b"".join(chunks)
+
+        try:
+            try:
+                asyncio.get_running_loop()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    data = pool.submit(lambda: asyncio.run(_run())).result(timeout=60)
+            except RuntimeError:
+                data = asyncio.run(_run())
+            if data:
+                logger.info(f"Edge TTS: {len(data)} bytes (voice={resolved_voice}, rate={rate})")
+            return data or None
+        except Exception as e:
+            logger.error(f"Edge TTS synthesis failed: {e}")
+            return None
+
     # ── API endpoint ──
 
     def _synthesize_api(self, text: str, endpoint_id: str, model: str, voice: str, speed: float = 1.0) -> Optional[bytes]:
@@ -227,6 +273,8 @@ class TTSService:
             else:
                 logger.warning("Kokoro TTS not available")
                 return None
+        elif provider == "edge":
+            audio_data = self._synthesize_edge(text, voice, speed)
         elif provider.startswith("endpoint:"):
             endpoint_id = provider.split(":", 1)[1]
             audio_data = self._synthesize_api(text, endpoint_id, model, voice, speed)
@@ -275,6 +323,8 @@ class TTSService:
             stats["model"] = "Kokoro-82M (GPU)" if (kokoro and kokoro.available) else "Kokoro (not loaded)"
         elif provider == "browser":
             stats["model"] = "Browser (Web Speech API)"
+        elif provider == "edge":
+            stats["model"] = "Edge TTS (Free Online)"
         elif provider.startswith("endpoint:"):
             stats["endpoint_id"] = provider.split(":", 1)[1]
 

@@ -1763,6 +1763,7 @@
                 <select id="set-ttsProviderSelect" class="settings-select">
                   <option value="disabled">Disabled</option>
                   <option value="browser">Browser (built-in)</option>
+                  <option value="edge">Edge TTS (Free Online)</option>
                   <option value="local">Local (Kokoro-82M)</option>
                 </select>
               </div>
@@ -1790,6 +1791,18 @@
                 </select>
                 <input id="set-ttsVoiceInput" type="text" placeholder="af_heart" style="flex:1;padding:5px;display:none;">
               </div>
+              <div id="set-ttsEdgePresetRow" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;padding-left:0.25rem;">
+                <span style="font-size:11px;color:color-mix(in srgb, var(--fg) 55%, transparent);">Voices:</span>
+                <button type="button" class="admin-btn-sm" data-tts-edge-voice="tr-TR-EmelNeural" style="padding:2px 8px;font-size:11px;">tr-TR-EmelNeural</button>
+                <button type="button" class="admin-btn-sm" data-tts-edge-voice="tr-TR-AhmetNeural" style="padding:2px 8px;font-size:11px;">tr-TR-AhmetNeural</button>
+                <button type="button" class="admin-btn-sm" data-tts-edge-voice="en-US-AriaNeural" style="padding:2px 8px;font-size:11px;">en-US-AriaNeural</button>
+                <button type="button" class="admin-btn-sm" data-tts-edge-voice="en-US-GuyNeural" style="padding:2px 8px;font-size:11px;">en-US-GuyNeural</button>
+              </div>
+              <div id="set-ttsApiPresetRow" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;padding-left:0.25rem;">
+                <span style="font-size:11px;color:color-mix(in srgb, var(--fg) 55%, transparent);">Presets:</span>
+                <button type="button" class="admin-btn-sm" data-tts-api-model="tts-1" data-tts-api-voice="alloy" style="padding:2px 8px;font-size:11px;">Piper / OpenAI (tts-1 · alloy)</button>
+                <button type="button" class="admin-btn-sm" data-tts-api-model="gpt-4o-mini-tts" data-tts-api-voice="nova" style="padding:2px 8px;font-size:11px;">OpenAI (gpt-4o-mini-tts · nova)</button>
+              </div>
               <div id="set-ttsSpeedRow" style="display:flex;align-items:center;gap:0.75rem;">
                 <label class="settings-label">Speed</label>
                 <select id="set-ttsSpeedSelect" class="settings-select">
@@ -1803,6 +1816,7 @@
               </div>
               <button type="button" id="set-ttsPreviewBtn" class="admin-btn-sm" style="margin-top:4px;padding:5px 16px;font-size:12px;">Preview</button>
               <div id="set-ttsSettingsMsg" style="font-size:11px;color:color-mix(in srgb, var(--fg) 45%, transparent);"></div>
+              <div class="admin-toggle-sub" style="margin-top:4px;"><strong>Edge TTS:</strong> free online neural voices (no API key, supports Turkish). <strong>Piper / API Endpoint:</strong> add a 100% local/offline <code>openedai-speech</code> (Piper) or OpenAI <code>/v1/audio/speech</code> endpoint in Model Endpoints. <strong>Local:</strong> Kokoro-82M (GPU, English-focused). <strong>Browser:</strong> OS voices.</div>
             </div>
           </div>
           <div data-settings-section="speech-to-text" class="admin-card">
