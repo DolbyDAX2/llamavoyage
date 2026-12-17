@@ -780,6 +780,53 @@ class AuthManager:
             self._save()
 
     @property
+    def default_signup_model_policy(self) -> Dict[str, Any]:
+        """Default model access policy applied to newly registered users."""
+        self._ensure_fresh_config()
+        raw = self._config.get("default_signup_model_policy")
+        if not isinstance(raw, dict):
+            return {
+                "allowed_models": [],
+                "allowed_models_restricted": True,
+                "block_all_models": True,
+            }
+        allowed = [
+            str(m).strip()
+            for m in (raw.get("allowed_models") or [])
+            if isinstance(m, str) and m.strip()
+        ]
+        block_all = bool(raw.get("block_all_models", False))
+        restricted = bool(raw.get("allowed_models_restricted", False)) or bool(allowed) or block_all
+        if block_all:
+            allowed = []
+        return {
+            "allowed_models": allowed,
+            "allowed_models_restricted": restricted,
+            "block_all_models": block_all,
+        }
+
+    @default_signup_model_policy.setter
+    def default_signup_model_policy(self, policy: Dict[str, Any]):
+        if not isinstance(policy, dict):
+            policy = {}
+        allowed = [
+            str(m).strip()
+            for m in (policy.get("allowed_models") or [])
+            if isinstance(m, str) and m.strip()
+        ]
+        block_all = bool(policy.get("block_all_models", False))
+        restricted = bool(policy.get("allowed_models_restricted", False)) or bool(allowed) or block_all
+        if block_all:
+            allowed = []
+        with self._cross_process_lock():
+            self._config["default_signup_model_policy"] = {
+                "allowed_models": allowed,
+                "allowed_models_restricted": restricted,
+                "block_all_models": block_all,
+            }
+            self._save()
+
+    @property
     def is_configured(self) -> bool:
         try:
             self._ensure_fresh_config()

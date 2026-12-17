@@ -91,6 +91,12 @@ class ResetUserPasswordRequest(BaseModel):
 class SetOpenRegistrationRequest(BaseModel):
     enabled: bool
 
+
+class SignupModelPolicyRequest(BaseModel):
+    allowed_models: list[str] = []
+    allowed_models_restricted: bool = True
+    block_all_models: bool = False
+
 SESSION_COOKIE = "odysseus_session"
 
 
@@ -207,6 +213,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             if norm_username in users_dict or norm_username in deleting_dict:
                 raise HTTPException(409, "Username already taken")
             raise HTTPException(500, "Failed to clean up previous account data for username; registration aborted")
+        # Apply admin-configured default model access policy (safe default: block all)
+        policy = getattr(auth_manager, "default_signup_model_policy", None)
+        if not isinstance(policy, dict):
+            policy = {"allowed_models": [], "allowed_models_restricted": True, "block_all_models": True}
+        await asyncio.to_thread(auth_manager.set_privileges, norm_username, policy)
         return {"ok": True, "message": "Account created"}
 
     @router.post("/login")
@@ -822,6 +833,27 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(403, "Admin only")
         auth_manager.signup_enabled = body.enabled
         return {"ok": True,"signup_enabled": auth_manager.signup_enabled}
+
+    @router.get("/signup-model-policy")
+    async def get_signup_model_policy(request: Request):
+        """Get default model access policy applied to newly registered users. Admin only."""
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        return auth_manager.default_signup_model_policy
+
+    @router.put("/signup-model-policy")
+    async def set_signup_model_policy(body: SignupModelPolicyRequest, request: Request):
+        """Set default model access policy for newly registered users. Admin only."""
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        auth_manager.default_signup_model_policy = {
+            "allowed_models": body.allowed_models,
+            "allowed_models_restricted": body.allowed_models_restricted,
+            "block_all_models": body.block_all_models,
+        }
+        return {"ok": True, **auth_manager.default_signup_model_policy}
 
     @router.delete("/users")
     async def admin_delete_user(body: DeleteUserRequest, request: Request):

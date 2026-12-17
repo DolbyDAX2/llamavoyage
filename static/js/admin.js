@@ -411,6 +411,109 @@ function initSignupToggle() {
       toggle.checked = data.signup_enabled;
     } catch (e) { toggle.checked = !toggle.checked; }
   });
+  initSignupDefaultModels();
+}
+
+async function initSignupDefaultModels() {
+  const listEl = el('adm-signupModelsList');
+  const hintEl = el('adm-signupModelsHint');
+  const allBtn = el('adm-signupModelsAll');
+  const noneBtn = el('adm-signupModelsNone');
+  if (!listEl) return;
+
+  try {
+    const [policyRes, epRes] = await Promise.all([
+      fetch('/api/auth/signup-model-policy', { credentials: 'same-origin' }),
+      fetch('/api/model-endpoints', { credentials: 'same-origin' }),
+    ]);
+    if (!policyRes.ok || !epRes.ok) {
+      listEl.innerHTML = '<span style="opacity:0.4;font-size:11px;">Failed to load model policy</span>';
+      return;
+    }
+    const policy = await policyRes.json();
+    const endpoints = await epRes.json();
+    const allModels = [];
+    (Array.isArray(endpoints) ? endpoints : []).forEach(ep => {
+      if (!ep.online) return;
+      (ep.models || []).forEach(mid => {
+        allModels.push({ mid, epName: ep.name || '', display: mid.split('/').pop() });
+      });
+    });
+
+    const allowedSet = new Set(Array.isArray(policy.allowed_models) ? policy.allowed_models : []);
+    const blockAllInit = !!policy.block_all_models;
+    const restrictedInit = !!policy.allowed_models_restricted;
+
+    function _updateHint(restricted, blockAll, count) {
+      if (!hintEl) return;
+      if (blockAll) hintEl.textContent = 'No models allowed by default (new users cannot access any model)';
+      else if (!restricted) hintEl.textContent = 'All models allowed by default';
+      else hintEl.textContent = count + ' model(s) allowed for new signups';
+    }
+    _updateHint(restrictedInit, blockAllInit, allowedSet.size);
+
+    if (!allModels.length) {
+      listEl.innerHTML = '<span style="opacity:0.4;font-size:11px;">No online models available</span>';
+      return;
+    }
+
+    listEl.innerHTML = sortModelObjects(allModels).map(m => {
+      const checked = !blockAllInit && (!restrictedInit || allowedSet.has(m.mid)) ? 'checked' : '';
+      return `<label>
+        <input type="checkbox" class="adm-signup-model-cb" data-mid="${esc(m.mid)}" ${checked}>
+        <span>${esc(m.display)}</span>
+        <span style="opacity:0.3;font-size:10px;margin-left:auto;">${esc(m.epName)}</span>
+      </label>`;
+    }).join('');
+
+    async function _savePolicy() {
+      const checked = [];
+      listEl.querySelectorAll('.adm-signup-model-cb').forEach(cb => {
+        if (cb.checked) checked.push(cb.dataset.mid);
+      });
+      let restricted, blockAll, value;
+      if (checked.length === allModels.length) {
+        restricted = false;
+        blockAll = false;
+        value = [];
+      } else if (checked.length === 0) {
+        restricted = true;
+        blockAll = true;
+        value = [];
+      } else {
+        restricted = true;
+        blockAll = false;
+        value = checked;
+      }
+      _updateHint(restricted, blockAll, value.length);
+      try {
+        await fetch('/api/auth/signup-model-policy', {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            allowed_models: value,
+            allowed_models_restricted: restricted,
+            block_all_models: blockAll,
+          }),
+        });
+      } catch (e) { console.warn('Failed to save signup model policy:', e); }
+    }
+
+    listEl.querySelectorAll('.adm-signup-model-cb').forEach(cb => cb.addEventListener('change', _savePolicy));
+    if (allBtn) allBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      listEl.querySelectorAll('.adm-signup-model-cb').forEach(cb => { cb.checked = true; });
+      _savePolicy();
+    });
+    if (noneBtn) noneBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      listEl.querySelectorAll('.adm-signup-model-cb').forEach(cb => { cb.checked = false; });
+      _savePolicy();
+    });
+  } catch (e) {
+    listEl.innerHTML = '<span style="opacity:0.4;font-size:11px;">Failed to load models</span>';
+  }
 }
 
 function initShareDefaultsToggle() {

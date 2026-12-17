@@ -2394,6 +2394,19 @@
               </div>
               <label class="admin-switch"><input type="checkbox" id="adm-signupToggle"><span class="admin-slider"></span></label>
             </div>
+            <div style="margin-top:12px;padding-top:12px;border-top:1px solid color-mix(in srgb, var(--fg) 8%, transparent);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                <div>
+                  <div class="admin-toggle-label">Default models for new signups</div>
+                  <div id="adm-signupModelsHint" class="admin-toggle-sub">Loading...</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" id="adm-signupModelsAll" class="admin-btn-sm">All</button>
+                  <button type="button" id="adm-signupModelsNone" class="admin-btn-sm">None</button>
+                </div>
+              </div>
+              <div id="adm-signupModelsList" class="priv-models-list"><span style="opacity:0.4;font-size:11px;">Loading models...</span></div>
+            </div>
           </div>
           <div data-settings-section="model-defaults" class="admin-card">
             <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M12 15v3m-3-3h6M12 3v2m0 16v-2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M3 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/><circle cx="12" cy="12" r="3"/></svg>Model Defaults</h2>
