@@ -3736,11 +3736,15 @@ def setup_chat_routes(
                 ) else set())),
             )
             if exact_tool_approval is not None:
+                from dataclasses import replace as _replace_auth
                 from src.agent_runtime.authority import RequestAuthority
-                _request_authority = (
+                _base_auth = (
                     exact_tool_approval.pending.request_authority
                     or RequestAuthority.admitted_empty(owner=_user, session_id=session, workspace=workspace)
-                ).restrict(tool_policy)
+                )
+                if getattr(_base_auth, "inherited", False):
+                    _base_auth = _replace_auth(_base_auth, inherited=False)
+                _request_authority = _base_auth.restrict(tool_policy)
             elif note_edit_scope is not None:
                 # A chat started from a note may edit that note whatever the turn
                 # asks for; manage_notes itself keeps every write to that note
@@ -3909,7 +3913,8 @@ def setup_chat_routes(
                 warm_tools=_warm_tools,
                 message=message, history=getattr(sess, "history", []) or [],
             )
-            _request_authority = _request_authority.restrict(_contract_policy)
+            if exact_tool_approval is None:
+                _request_authority = _request_authority.restrict(_contract_policy)
             # Resolution already applies user, owner, and global policy. An
             # admitted tool must not later be rejected by the stale
             # pre-contract disabled snapshot during execution.

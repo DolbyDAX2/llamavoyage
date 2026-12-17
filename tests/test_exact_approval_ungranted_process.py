@@ -55,6 +55,46 @@ def test_approval_for_ungranted_bash_seals_a_launch_in_the_workspace(tmp_path):
     assert bound.request_id == authority.request_id
 
 
+async def test_ungranted_bash_seals_launch_with_multiple_resource_roots(tmp_path):
+    """When request_authority has multiple resource_roots and no launch_scopes,
+    tool_approval_store.create() still seals pending.process_operation for bash
+    and execute_tool_block runs it cleanly after consume()."""
+    from src.agent_runtime.resources import FilesystemRoot
+
+    # Create two sealed roots
+    root1 = tmp_path / "root1"
+    root2 = tmp_path / "root2"
+    root1.mkdir()
+    root2.mkdir()
+    sealed_root1 = FilesystemRoot.seal(str(root1), owner="alice")
+    sealed_root2 = FilesystemRoot.seal(str(root2), owner="alice")
+
+    # Authority with multiple resource_roots but no launch_scopes
+    authority = RequestAuthority(
+        "approval-request", "alice", "s", str(tmp_path),
+        grants=(OperationGrant("get_workspace"),),
+        resource_roots=(sealed_root1, sealed_root2),
+        launch_scopes=()
+    )
+    assert len(authority.resource_roots) == 2
+    assert authority.launch_scopes == ()
+
+    pending, _ = _approve(authority, "bash", "printf multi-root")
+
+    bound = pending.process_operation
+    assert bound is not None
+    assert bound.launch is not None
+    # Launch scope uses the workspace path (as in other ungranted bash tests)
+    assert bound.launch.scope.root.path == str(tmp_path.resolve())
+    assert bound.request_id == authority.request_id
+
+    # Now execute it
+    description, result = await _dispatch(authority, "bash", "printf multi-root", _)
+    assert result.get("failure_kind") != "resource_identity_denied", result
+    assert result.get("exit_code") == 0, result
+    assert "multi-root" in str(result.get("output", "")) + description
+
+
 async def test_approved_ungranted_bash_runs_once(tmp_path):
     authority = _authority(tmp_path, "get_workspace")
     _, exact = _approve(authority, "bash", "printf approved-run")
