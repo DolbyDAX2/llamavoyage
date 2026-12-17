@@ -1343,13 +1343,7 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
 
     from src.free_image_providers import generate_free_image_bytes, is_free_image_model
 
-    async def _run_free_image(target_spec: str) -> Dict:
-        try:
-            _img_bytes, _resolved_mid = await generate_free_image_bytes(
-                target_spec, prompt, size=size, settings=_settings
-            )
-        except Exception as _free_err:
-            return {"error": f"Image generation error: {_free_err}"}
+    async def _store_generated_bytes(_img_bytes: bytes, _resolved_mid: str) -> Dict:
         if incognito:
             _img_url = "data:image/png;base64," + base64.b64encode(_img_bytes).decode("ascii")
             _img_id = None
@@ -1386,6 +1380,15 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
             "image_quality": quality or "medium",
         }
 
+    async def _run_free_image(target_spec: str) -> Dict:
+        try:
+            _img_bytes, _resolved_mid = await generate_free_image_bytes(
+                target_spec, prompt, size=size, settings=_settings
+            )
+        except Exception as _free_err:
+            return {"error": f"Image generation error: {_free_err}"}
+        return await _store_generated_bytes(_img_bytes, _resolved_mid)
+
     if is_free_image_model(model_spec):
         return await _run_free_image(model_spec)
 
@@ -1420,11 +1423,27 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
                 raise
             url, model_id, headers = await asyncio.to_thread(_resolve_model, model_spec, owner=owner)
     except ValueError:
-        _configured_free = get_user_setting("image_model", owner=owner, default="") or _settings.get("image_model", "") or ""
-        if is_free_image_model(_configured_free):
-            return await _run_free_image(_configured_free)
-        return {"error": f"No endpoint found with image model '{model_spec}'. "
-                "Configure an OpenAI-compatible endpoint with image generation support."}
+        _configured_img = get_user_setting("image_model", owner=owner, default="") or _settings.get("image_model", "") or ""
+        if is_free_image_model(_configured_img):
+            return await _run_free_image(_configured_img)
+        if _configured_img and _configured_img != model_spec:
+            try:
+                url, model_id, headers = await _resolve_image_model(_configured_img)
+            except ValueError:
+                return {"error": f"No endpoint found with image model '{model_spec}'. "
+                        "Configure an OpenAI-compatible endpoint with image generation support."}
+        else:
+            return {"error": f"No endpoint found with image model '{model_spec}'. "
+                    "Configure an OpenAI-compatible endpoint with image generation support."}
+
+    from src.antigravity_subscription import is_antigravity_subscription_base, generate_antigravity_image
+    if is_antigravity_subscription_base(url):
+        _ag_token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        try:
+            _ag_bytes = await generate_antigravity_image(url, _ag_token, model_id, prompt)
+            return await _store_generated_bytes(_ag_bytes, model_id)
+        except Exception as _ag_err:
+            return {"error": f"Antigravity image generation error: {_ag_err}"}
 
     # Detect if this is a GPT image model vs DALL-E vs local diffusion
     _model_leaf = model_id_leaf(model_id)
@@ -1732,6 +1751,27 @@ async def do_edit_image(
             from src.generated_images import register_generated_image
             register_generated_image(filename, owner)
         return f"/api/generated-image/{filename}", _save_edited_image_to_gallery(filename)
+
+    from src.antigravity_subscription import is_antigravity_subscription_base, generate_antigravity_image
+    if is_antigravity_subscription_base(url):
+        _ag_token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        try:
+            _ag_bytes = await generate_antigravity_image(
+                url, _ag_token, model_id, prompt,
+                input_image_bytes=path.read_bytes(), input_mime=mime,
+            )
+            image_url, image_id = _save_image_bytes(_ag_bytes)
+            return {
+                "results": f"Edited image for: {prompt[:100]}",
+                "image_url": image_url,
+                "image_id": image_id or None,
+                "image_prompt": prompt,
+                "image_model": model_id,
+                "image_size": size,
+                "image_quality": payload["quality"],
+            }
+        except Exception as _ag_err:
+            return {"error": f"Antigravity image edit error: {_ag_err}"}
 
     async def _try_local_img2img_fallback(client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
         """Try Odysseus' local diffusion img2img endpoint.

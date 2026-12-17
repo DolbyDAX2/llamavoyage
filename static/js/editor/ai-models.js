@@ -118,7 +118,7 @@ export function modelCaps(modelId, endpointName, endpointType) {
   // OpenAI image family.
   if (/dall-e-3/.test(id))    return { gen: true,  inpaint: false };
   if (/dall-e-2/.test(id))    return { gen: true,  inpaint: true  };
-  if (/(?:^|\/)(?:gpt-image[^/]*|gpt-[^/]*-image[^/]*|gemini-[^/]*image[^/]*|qwen-image[^/]*)$/.test(id)) {
+  if (/(?:^|\/)(?:gpt-image[^/]*|gpt-[^/]*-image[^/]*|gemini-[^/]*image[^/]*|gemini-nano-banana[^/]*|qwen-image[^/]*)$/.test(id)) {
     return { gen: true, inpaint: true };
   }
   // Diffusion families — most generic SD/SDXL/Flux base models

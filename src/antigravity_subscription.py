@@ -1347,3 +1347,78 @@ def parse_antigravity_sse_event(raw_json: str) -> Dict[str, Any]:
                     "arguments": args_str,
                 })
     return out
+
+
+async def generate_antigravity_image(
+    url: str,
+    token: str,
+    model_id: str,
+    prompt: str,
+    *,
+    input_image_bytes: Optional[bytes] = None,
+    input_mime: str = "image/png",
+    timeout: float = 90.0,
+) -> bytes:
+    """Generate or edit an image via Antigravity Cloud Code v1internal:generateContent."""
+    import base64
+    import httpx
+
+    pid = cached_project_id_for_token(token) or ""
+    headers = antigravity_headers(token, project_id=pid)
+    base = ANTIGRAVITY_CLOUDCODE_BASE
+    raw_url = str(url or "").strip()
+    if raw_url:
+        parsed = urlparse(raw_url)
+        if parsed.scheme and parsed.netloc and "cloudcode-pa.googleapis.com" in parsed.netloc:
+            base = f"{parsed.scheme}://{parsed.netloc}"
+    endpoint = f"{base}/v1internal:generateContent"
+
+    parts: List[Dict[str, Any]] = []
+    if input_image_bytes:
+        parts.append({
+            "inlineData": {
+                "mimeType": input_mime or "image/png",
+                "data": base64.b64encode(input_image_bytes).decode("ascii"),
+            }
+        })
+    parts.append({"text": prompt})
+
+    payload: Dict[str, Any] = {
+        "model": model_id,
+        "userAgent": "antigravity",
+        "requestType": "agent",
+        "requestId": f"agent-{uuid.uuid4().hex}",
+        "request": {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+        },
+    }
+    if pid:
+        payload["project"] = pid
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(endpoint, json=payload, headers=headers)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            err_obj = resp.json().get("error") or {}
+            detail = err_obj.get("message") or resp.text[:300]
+        except Exception:
+            detail = resp.text[:300]
+        raise ValueError(f"Antigravity image error ({resp.status_code}): {detail}")
+
+    data = resp.json()
+    inner = data.get("response") if isinstance(data.get("response"), dict) else data
+    cands = inner.get("candidates") or []
+    cand_parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+    for part in cand_parts:
+        if isinstance(part, dict) and isinstance(part.get("inlineData"), dict):
+            b64 = part["inlineData"].get("data") or ""
+            if b64:
+                return base64.b64decode(b64)
+    text_fallback = " ".join(
+        str(p.get("text") or "").strip()
+        for p in cand_parts
+        if isinstance(p, dict) and p.get("text")
+    ).strip()
+    raise ValueError(text_fallback or f"Model '{model_id}' returned no image.")
