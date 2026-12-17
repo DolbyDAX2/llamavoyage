@@ -1751,7 +1751,18 @@
                   <option value="high">High (best quality)</option>
                 </select>
               </div>
+              <div id="set-imgCfCredsRow" style="display:none;flex-direction:column;gap:0.4rem;">
+                <div style="display:flex;align-items:center;gap:0.75rem;">
+                  <label class="settings-label" for="set-cfAccountIdInput">CF Account ID</label>
+                  <input id="set-cfAccountIdInput" type="text" placeholder="Cloudflare Account ID (or CF_ACCOUNT_ID env)" style="flex:1;padding:5px;">
+                </div>
+                <div style="display:flex;align-items:center;gap:0.75rem;">
+                  <label class="settings-label" for="set-cfApiTokenInput">CF API Token</label>
+                  <input id="set-cfApiTokenInput" type="password" placeholder="Workers AI Token (or CF_API_TOKEN env)" style="flex:1;padding:5px;">
+                </div>
+              </div>
               <div id="set-imgSettingsMsg" style="font-size:11px;color:color-mix(in srgb, var(--fg) 45%, transparent);"></div>
+              <div class="admin-toggle-sub" style="margin-top:2px;"><strong>Free providers:</strong> Pollinations works with zero setup (no API key). Cloudflare Workers AI gives 10,000 free Neurons/day with your Account ID &amp; Workers AI Token.</div>
             </div>
           </div>
           <div data-settings-section="text-to-speech" class="admin-card">

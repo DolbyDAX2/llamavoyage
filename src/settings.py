@@ -48,6 +48,8 @@ DEFAULT_SETTINGS = {
     "image_model": "",
     "image_edit_model": "",
     "image_quality": "medium",
+    "cf_account_id": "",
+    "cf_api_token": "",
     # Optional editor planner/caption endpoints. Empty uses configured chat
     # fallback without probing a developer-specific host.
     "editor_agent_base_url": "",

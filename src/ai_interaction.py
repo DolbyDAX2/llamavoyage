@@ -1341,6 +1341,50 @@ async def do_generate_image(content: str, session_id: Optional[str] = None, owne
         if not model_spec:
             return {"error": "No image model found. Configure one in Admin → Image Generation."}
 
+    from src.free_image_providers import generate_free_image_bytes, is_free_image_model
+    if is_free_image_model(model_spec):
+        try:
+            _img_bytes, _resolved_mid = await generate_free_image_bytes(
+                model_spec, prompt, size=size, settings=_settings
+            )
+        except Exception as _free_err:
+            return {"error": f"Image generation error: {_free_err}"}
+        if incognito:
+            _img_url = "data:image/png;base64," + base64.b64encode(_img_bytes).decode("ascii")
+            _img_id = None
+        else:
+            _img_dir = Path(GENERATED_IMAGES_DIR)
+            _img_dir.mkdir(parents=True, exist_ok=True)
+            _fname = f"{uuid.uuid4().hex[:12]}.png"
+            (_img_dir / _fname).write_bytes(_img_bytes)
+            if owner:
+                from src.generated_images import register_generated_image
+                register_generated_image(_fname, owner)
+            _img_url = f"/api/generated-image/{_fname}"
+            _img_id = ""
+            try:
+                from src.database import SessionLocal as _GallerySL, GalleryImage
+                _new_id = str(uuid.uuid4())
+                _gdb = _GallerySL()
+                _gdb.add(GalleryImage(
+                    id=_new_id, filename=_fname, prompt=prompt, model=_resolved_mid,
+                    size=size, quality=quality or "medium", session_id=session_id, owner=owner,
+                ))
+                _gdb.commit()
+                _gdb.close()
+                _img_id = _new_id
+            except Exception:
+                pass
+        return {
+            "results": f"Generated image for: {prompt[:100]}",
+            "image_url": _img_url,
+            "image_id": _img_id,
+            "image_prompt": prompt,
+            "image_model": _resolved_mid,
+            "image_size": size,
+            "image_quality": quality or "medium",
+        }
+
     async def _resolve_image_model(model_name: str):
         def _call():
             # Try a plain by-name lookup first. Gateway endpoints (OpenRouter)

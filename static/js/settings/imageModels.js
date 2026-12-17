@@ -13,6 +13,9 @@ export async function initImageSettings({ restricted = () => false } = {}) {
   const modelSel = el('set-imgModelSelect');
   const editModelSel = el('set-imgEditModelSelect');
   const qualSel = el('set-imgQualitySelect');
+  const cfCredsRow = el('set-imgCfCredsRow');
+  const cfAccountInput = el('set-cfAccountIdInput');
+  const cfTokenInput = el('set-cfApiTokenInput');
   const msg = el('set-imgSettingsMsg');
   const enabledToggle = el('set-imgEnabledToggle');
   const configWrap = modelSel ? modelSel.closest('div[style*="flex-direction"]') : null;
@@ -38,6 +41,18 @@ export async function initImageSettings({ restricted = () => false } = {}) {
       });
     });
     modelSel.length = 1;
+    const freeBuiltins = [
+      ['pollinations:flux', 'Pollinations (Free, no key) — flux'],
+      ['pollinations:turbo', 'Pollinations (Free, no key) — turbo'],
+      ['cloudflare:@cf/black-forest-labs/flux-1-schnell', 'Cloudflare Workers AI — FLUX.1 Schnell'],
+      ['cloudflare:@cf/stabilityai/stable-diffusion-xl-base-1.0', 'Cloudflare Workers AI — SDXL Base'],
+    ];
+    freeBuiltins.forEach(([val, label]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      modelSel.appendChild(opt);
+    });
     sortModelIds(Array.from(imageModels)).forEach(mid => {
       const opt = document.createElement('option');
       opt.value = mid;
@@ -60,6 +75,8 @@ export async function initImageSettings({ restricted = () => false } = {}) {
     if (modelSel && 'image_model' in settings) modelSel.value = settings.image_model || '';
     if (editModelSel && 'image_edit_model' in settings) editModelSel.value = settings.image_edit_model || '';
     if (qualSel && 'image_quality' in settings) qualSel.value = settings.image_quality || 'medium';
+    if (cfAccountInput && 'cf_account_id' in settings) cfAccountInput.value = settings.cf_account_id || '';
+    if (cfTokenInput && 'cf_api_token' in settings && settings.cf_api_token) cfTokenInput.placeholder = '•••••••• (saved)';
     if (enabledToggle) {
       enabledToggle.checked = settings.image_gen_enabled === true;
       currentEnabled = enabledToggle.checked;
@@ -72,6 +89,11 @@ export async function initImageSettings({ restricted = () => false } = {}) {
     if (card) card.style.opacity = off ? '0.45' : '';
     if (configWrap) configWrap.style.pointerEvents = off ? 'none' : '';
   }
+  function syncCfCredsVisibility() {
+    if (!cfCredsRow || !modelSel) return;
+    cfCredsRow.style.display = (modelSel.value || '').startsWith('cloudflare') ? 'flex' : 'none';
+  }
+  syncCfCredsVisibility();
   syncImgDisabled();
 
   function checkIsAdmin() {
@@ -96,12 +118,16 @@ export async function initImageSettings({ restricted = () => false } = {}) {
   applyAdminToggleState();
 
   async function saveModelPreferences() {
+    syncCfCredsVisibility();
     try {
-      const res = await _postSettings({
+      const payload = {
         image_model: modelSel ? modelSel.value : '',
         image_edit_model: editModelSel?.value || '',
         image_quality: qualSel ? qualSel.value : 'medium',
-      });
+      };
+      if (cfAccountInput && checkIsAdmin()) payload.cf_account_id = cfAccountInput.value.trim();
+      if (cfTokenInput && checkIsAdmin() && cfTokenInput.value.trim()) payload.cf_api_token = cfTokenInput.value.trim();
+      const res = await _postSettings(payload);
       if (!res.ok) throw new Error(await res.text().catch(() => `HTTP ${res.status}`));
       msg.textContent = 'Saved'; msg.style.color = 'var(--fg)'; setTimeout(() => { msg.textContent = ''; }, 2000);
     } catch (e) {
@@ -160,6 +186,8 @@ export async function initImageSettings({ restricted = () => false } = {}) {
   if (modelSel) modelSel.addEventListener('change', saveModelPreferences);
   if (editModelSel) editModelSel.addEventListener('change', saveModelPreferences);
   if (qualSel) qualSel.addEventListener('change', saveModelPreferences);
+  if (cfAccountInput) cfAccountInput.addEventListener('change', saveModelPreferences);
+  if (cfTokenInput) cfTokenInput.addEventListener('change', saveModelPreferences);
   if (enabledToggle) {
     enabledToggle.addEventListener('change', async function() {
       if (!checkIsAdmin()) {
