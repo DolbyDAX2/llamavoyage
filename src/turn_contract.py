@@ -659,6 +659,8 @@ _MEDIA_REQUESTS = tuple(
     for family, pattern in (
         ("image_generation", r"(?:generate|create|make)\s+(?:(?:me|us)\s+)?"
          r"(?:(?:an?|the|new)\s+)*(?:images?|pictures?|illustrations?)\b"),
+        ("image_generation", r"(?:.*?\b)?(?:görseli?|resmi?|fotoğrafı?|illüstrasyonu?)\s+"
+         r"(?:oluştur|üret|çiz|yap|hazırla)\b"),
         ("image_editing", r"upscale\b.{0,100}\b(?:images?|pictures?|photos?)\b"),
         ("image_editing", r"remove\s+(?:the\s+)?background\s+(?:from|of)\b"
          r".{0,100}\b(?:images?|pictures?|photos?)\b"),
