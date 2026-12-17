@@ -45,7 +45,6 @@ export async function initTtsSettings({ restricted = () => false } = {}) {
     }
   }
 
-  var ttsKeywords = ['tts', 'audio'];
   try {
     // The endpoint pool is admin-only; a restricted caller's card is locked.
     const isRestricted = typeof restricted === 'function' ? await restricted() : false;
@@ -60,8 +59,6 @@ export async function initTtsSettings({ restricted = () => false } = {}) {
     }
     endpoints.forEach(function(ep) {
       if (!ep.is_enabled) return;
-      var hasTTS = (ep.models || []).some(m => ttsKeywords.some(kw => m.toLowerCase().includes(kw)));
-      if (!hasTTS) return;
       var opt = document.createElement('option'); opt.value = 'endpoint:' + ep.id; opt.textContent = ep.name + ' (API)'; provSel.appendChild(opt);
     });
   } catch (e) { console.warn('Failed to load endpoints for TTS', e); }
