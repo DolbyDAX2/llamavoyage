@@ -3,8 +3,18 @@
 Every query is filtered strictly by the authenticated owner and uses
 parameterized SQLAlchemy text/ORM statements with case-insensitive LIKE.
 ``%`` / ``_`` in the user query are escaped so they can't act as wildcards.
+
+Each result row carries the context the UI needs to explain *why* it
+matched:
+
+- ``snippet``     — whitespace-collapsed excerpt centered on the match
+- ``match_kind``  — ``title`` / ``message`` / ``file`` for chats,
+                    ``title`` / ``content`` for notes, documents, projects
+- ``match_count`` — chats only: distinct matching messages inside the
+                    session (chat rows are deduplicated to one per session)
 """
 import logging
+import re
 from typing import Optional
 
 from sqlalchemy import or_, text
@@ -16,8 +26,24 @@ logger = logging.getLogger(__name__)
 
 _ALLOWED_TYPES = ("chats", "notes", "documents", "projects")
 _MAX_LIMIT = 25
-_SNIPPET_WIDTH = 160
 _LIKE_ESCAPE = "\\"
+_SNIPPET_RADIUS = 55
+# Cap on matching messages scanned per chat search before grouping. Rows
+# arrive newest-first, so only very old matches in busy sessions can be missed.
+_MAX_MESSAGE_SCAN = 400
+
+# Message-content lines that reference an attachment / uploaded file, e.g.
+# "[Image attached: report.png]", "[Attached document: x — ...]",
+# "[PDF attached: ...]", markdown images, or file:// URIs.
+_ATTACHMENT_LINE_RE = re.compile(
+    r"^\s*(?:\[[^\]\n]*attach[^\]\n]*\]"
+    r"|!\[[^\]\n]*\]\([^)\n]*\)"
+    r"|file://\S+)",
+    re.IGNORECASE,
+)
+# A bare filename token with an alphabetic extension (report.pdf, notes.md).
+# Letters-only extensions keep versions like "v1.2" from reading as files.
+_FILE_TOKEN_RE = re.compile(r"[^\s\"'`<>()\[\]{},;]+\.[A-Za-z]{1,8}\b")
 
 
 def _clamp_limit(limit) -> int:
@@ -39,16 +65,51 @@ def _like_pattern(q: str) -> str:
     return f"%{escaped}%"
 
 
-def _snippet(content: Optional[str], q: str, width: int = _SNIPPET_WIDTH) -> str:
-    """Short whitespace-flattened excerpt centered on the first match of ``q``."""
-    if not content:
+def _make_snippet(text: str, query: str, radius: int = _SNIPPET_RADIUS) -> str:
+    """Whitespace-collapsed excerpt of ``text`` centered on the match of ``query``.
+
+    The match is located case-insensitively; the excerpt spans up to
+    ``radius`` characters on each side and is prefixed/suffixed with ``…``
+    when it was truncated. Falls back to the first ``radius * 2`` characters
+    when ``query`` does not appear in ``text``.
+    """
+    if not text:
         return ""
-    flat = " ".join(str(content).split())
-    idx = flat.lower().find(q.lower())
+    flat = " ".join(str(text).split())
+    q = (query or "").lower()
+    idx = flat.lower().find(q) if q else -1
     if idx < 0:
-        return flat[:width]
-    start = max(0, idx - width // 3)
-    return flat[start:start + width].strip()
+        if len(flat) <= radius * 2:
+            return flat
+        return flat[: radius * 2].rstrip() + "…"
+    start = max(0, idx - radius)
+    end = min(len(flat), idx + len(query) + radius)
+    excerpt = flat[start:end].strip()
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(flat) else ""
+    return prefix + excerpt + suffix
+
+
+def _classify_message_hit(content: Optional[str], q: str) -> str:
+    """``"file"`` when the match sits on an attachment/file reference.
+
+    Heuristic, in order: a line containing ``q`` that looks like an
+    attachment reference (``[Image attached: ...]``, ``[Attached document:
+    ...]``, markdown image, ``file://`` URI), or a filename-like token with
+    an alphabetic extension that contains ``q`` (``report.pdf``). Otherwise
+    the hit is plain ``"message"`` content.
+    """
+    q_lower = (q or "").lower()
+    if not q_lower or not content:
+        return "message"
+    body = str(content)
+    for line in body.splitlines():
+        if q_lower in line.lower() and _ATTACHMENT_LINE_RE.search(line):
+            return "file"
+    for token in _FILE_TOKEN_RE.findall(body):
+        if q_lower in token.lower():
+            return "file"
+    return "message"
 
 
 def _iso(value) -> Optional[str]:
@@ -64,49 +125,95 @@ def _empty_results() -> dict:
 
 
 def _search_chats(db, owner: str, pattern: str, q: str, limit: int) -> list:
-    """Session-name hits first, then matching message content (owner-scoped)."""
-    out = []
-    sessions = (
+    """One row per matching session; session-name hits ordered first.
+
+    A session matching both by name and by message content appears exactly
+    once: the title snippet is kept when ``q`` occurs in the session name,
+    otherwise the most informative message/file snippet wins (a ``file``
+    hit beats a plain ``message`` hit; ties go to the newest message).
+    ``match_count`` counts the distinct matching messages of the session.
+    """
+    q_lower = q.lower()
+
+    sessions_by_name = (
         db.query(Session)
         .filter(Session.owner == owner, Session.name.ilike(pattern, escape=_LIKE_ESCAPE))
         .order_by(Session.updated_at.desc())
         .limit(limit)
         .all()
     )
-    for s in sessions:
+    message_rows = (
+        db.query(ChatMessage, Session)
+        .join(Session, Session.id == ChatMessage.session_id)
+        .filter(
+            Session.owner == owner,
+            ChatMessage.content.ilike(pattern, escape=_LIKE_ESCAPE),
+        )
+        .order_by(ChatMessage.timestamp.desc())
+        .limit(_MAX_MESSAGE_SCAN)
+        .all()
+    )
+
+    # session_id -> aggregation state. Insertion order drives the final
+    # ordering: name-hit sessions first (newest updated_at), then
+    # message-only sessions (newest matching message first).
+    agg: dict = {}
+    for s in sessions_by_name:
+        agg[s.id] = {
+            "session": s,
+            "kind": "title",
+            "snippet": _make_snippet(s.name or "", q),
+            "messages": 0,
+            "best_kind": None,
+            "best_snippet": "",
+        }
+
+    for msg, s in message_rows:
+        rec = agg.get(s.id)
+        if rec is None:
+            rec = {
+                "session": s,
+                "kind": "message",
+                "snippet": "",
+                "messages": 0,
+                "best_kind": None,
+                "best_snippet": "",
+            }
+            agg[s.id] = rec
+        rec["messages"] += 1
+        kind = _classify_message_hit(msg.content, q)
+        # Rows are newest-first: keep the first snippet, but upgrade to a
+        # "file" hit when one exists — it explains the match most precisely.
+        if rec["best_kind"] is None or (kind == "file" and rec["best_kind"] != "file"):
+            rec["best_kind"] = kind
+            rec["best_snippet"] = _make_snippet(msg.content, q)
+
+    out = []
+    for rec in agg.values():
+        s = rec["session"]
+        if rec["kind"] == "title":
+            kind, snippet = "title", rec["snippet"]
+            # Title plus message hits: prefer the message/file snippet when
+            # the query isn't actually part of the session name.
+            if rec["best_snippet"] and q_lower not in (s.name or "").lower():
+                kind, snippet = rec["best_kind"], rec["best_snippet"]
+        else:
+            # Message-only session: the best (newest, or file-upgraded) hit.
+            kind, snippet = rec["best_kind"], rec["best_snippet"]
         out.append(
             {
                 "type": "chat",
                 "id": s.id,
-                "title": s.name or "Untitled chat",
-                "snippet": _snippet(s.name, q),
-                "updated_at": _iso(s.updated_at),
                 "session_id": s.id,
+                "title": s.name or "Untitled chat",
+                "snippet": snippet,
+                "match_kind": kind,
+                "match_count": rec["messages"],
+                "updated_at": _iso(s.updated_at),
             }
         )
-    if len(out) < limit:
-        rows = (
-            db.query(ChatMessage, Session)
-            .join(Session, Session.id == ChatMessage.session_id)
-            .filter(
-                Session.owner == owner,
-                ChatMessage.content.ilike(pattern, escape=_LIKE_ESCAPE),
-            )
-            .order_by(ChatMessage.timestamp.desc())
-            .limit(limit - len(out))
-            .all()
-        )
-        for msg, s in rows:
-            out.append(
-                {
-                    "type": "chat",
-                    "id": msg.id,
-                    "title": s.name or "Untitled chat",
-                    "snippet": _snippet(msg.content, q),
-                    "updated_at": _iso(msg.timestamp),
-                    "session_id": s.id,
-                }
-            )
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -124,16 +231,26 @@ def _search_notes(db, owner: str, pattern: str, q: str, limit: int) -> list:
         .limit(limit)
         .all()
     )
-    return [
-        {
-            "type": "note",
-            "id": n.id,
-            "title": n.title or "Untitled note",
-            "snippet": _snippet(n.content or n.title, q),
-            "updated_at": _iso(n.updated_at),
-        }
-        for n in rows
-    ]
+    q_lower = q.lower()
+    out = []
+    for n in rows:
+        title = n.title or ""
+        if q_lower and q_lower in title.lower():
+            kind, snippet = "title", _make_snippet(title, q)
+        else:
+            kind = "content"
+            snippet = _make_snippet(n.content or title, q)
+        out.append(
+            {
+                "type": "note",
+                "id": n.id,
+                "title": n.title or "Untitled note",
+                "snippet": snippet,
+                "match_kind": kind,
+                "updated_at": _iso(n.updated_at),
+            }
+        )
+    return out
 
 
 def _search_documents(db, owner: str, pattern: str, q: str, limit: int) -> list:
@@ -150,16 +267,26 @@ def _search_documents(db, owner: str, pattern: str, q: str, limit: int) -> list:
         .limit(limit)
         .all()
     )
-    return [
-        {
-            "type": "document",
-            "id": d.id,
-            "title": d.title or "Untitled document",
-            "snippet": _snippet(d.current_content, q),
-            "updated_at": _iso(d.updated_at),
-        }
-        for d in rows
-    ]
+    q_lower = q.lower()
+    out = []
+    for d in rows:
+        title = d.title or ""
+        if q_lower and q_lower in title.lower():
+            kind, snippet = "title", _make_snippet(title, q)
+        else:
+            kind = "content"
+            snippet = _make_snippet(d.current_content, q)
+        out.append(
+            {
+                "type": "document",
+                "id": d.id,
+                "title": d.title or "Untitled document",
+                "snippet": snippet,
+                "match_kind": kind,
+                "updated_at": _iso(d.updated_at),
+            }
+        )
+    return out
 
 
 def _search_projects(db, owner: str, pattern: str, q: str, limit: int) -> list:
@@ -200,7 +327,8 @@ def _search_projects(db, owner: str, pattern: str, q: str, limit: int) -> list:
                 "type": "project",
                 "id": p.id,
                 "title": p.name or "Untitled project",
-                "snippet": _snippet(p.name, q),
+                "snippet": _make_snippet(p.name, q),
+                "match_kind": "title",
                 "updated_at": _iso(p.updated_at),
             }
             for p in projects
@@ -209,8 +337,12 @@ def _search_projects(db, owner: str, pattern: str, q: str, limit: int) -> list:
     out = []
     q_lower = q.lower()
     for row in rows:
-        snippet_src = row.name or ""
-        if q_lower not in snippet_src.lower():
+        name = row.name or ""
+        if q_lower in name.lower():
+            kind, snippet_src = "title", name
+        else:
+            kind = "content"
+            snippet_src = name
             for candidate in (row.description, row.instructions):
                 if candidate and q_lower in candidate.lower():
                     snippet_src = candidate
@@ -220,7 +352,8 @@ def _search_projects(db, owner: str, pattern: str, q: str, limit: int) -> list:
                 "type": "project",
                 "id": row.id,
                 "title": row.name or "Untitled project",
-                "snippet": _snippet(snippet_src, q),
+                "snippet": _make_snippet(snippet_src, q),
+                "match_kind": kind,
                 "updated_at": _iso(row.updated_at),
             }
         )
@@ -238,9 +371,11 @@ def search(owner: str, q: str, types: list[str] | None = None, limit: int = 10) 
         limit: per-type result cap, clamped to [1, 25].
 
     Returns:
-        ``{"query": q, "results": {...four lists...}, "total": N}`` where each
-        item is ``{"type", "id", "title", "snippet", "updated_at"}`` (chats
-        also carry ``"session_id"``).
+        ``{"query": q, "results": {...four lists...}, "total": N}``. Each
+        item carries ``{"type", "id", "title", "snippet", "match_kind",
+        "updated_at"}``; chat items additionally carry ``"session_id"`` and
+        ``"match_count"`` (distinct matching messages in that session —
+        chat rows are deduplicated to one row per session).
     """
     q = (q or "").strip()
     limit = _clamp_limit(limit)

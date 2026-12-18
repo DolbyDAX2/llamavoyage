@@ -37,6 +37,69 @@ function el(tag, className, text) {
   return node;
 }
 
+// ── Unified search rendering helpers ──
+
+const UNIFIED_STYLE_ID = 'lv-palette-unified-style';
+
+// One-shot <style> injection for the unified-search rows: divider header,
+// two-line hit layout, muted snippet, and <mark> highlight. Colors derive
+// from the theme's --fg / --red so light and dark presets both work.
+function ensureUnifiedStyles() {
+  if (document.getElementById(UNIFIED_STYLE_ID)) return;
+  const style = el('style');
+  style.id = UNIFIED_STYLE_ID;
+  style.textContent = [
+    '.lv-palette-section {',
+    '  margin-top: 4px;',
+    '  padding: 7px 12px 4px;',
+    '  border-top: 1px solid var(--lv-glass-border);',
+    '  color: color-mix(in srgb, var(--fg) 45%, transparent);',
+    '  font-size: 0.66rem;',
+    '  letter-spacing: 0.09em;',
+    '  text-transform: uppercase;',
+    '}',
+    '.lv-palette-section:first-child { border-top: none; margin-top: 0; }',
+    '.lv-palette-unified-row { flex-direction: column; align-items: stretch; gap: 2px; }',
+    '.lv-palette-unified-head { display: flex; align-items: center; gap: 8px; min-width: 0; }',
+    '.lv-palette-unified-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.lv-palette-meta { flex-shrink: 0; font-size: 0.68rem; color: color-mix(in srgb, var(--fg) 50%, transparent); }',
+    '.lv-palette-snippet {',
+    '  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;',
+    '  font-size: 0.78rem;',
+    '  color: color-mix(in srgb, var(--fg) 55%, transparent);',
+    '}',
+    '.lv-palette-snippet mark {',
+    '  background: color-mix(in srgb, var(--red) 24%, transparent);',
+    '  color: var(--fg);',
+    '  border-radius: 3px;',
+    '  padding: 0 1px;',
+    '}',
+  ].join('\n');
+  document.head.appendChild(style);
+}
+
+// Fill `container` with `text`, wrapping every case-insensitive occurrence
+// of `query` in <mark>. Built purely from text nodes — never innerHTML.
+function fillMarkedSnippet(container, text, query) {
+  const source = text || '';
+  const needle = (query || '').trim();
+  if (!needle || !source) { container.textContent = source; return; }
+  const lowerSource = source.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  let idx = lowerSource.indexOf(lowerNeedle);
+  if (idx < 0) { container.textContent = source; return; }
+  let cursor = 0;
+  while (idx >= 0) {
+    if (idx > cursor) container.appendChild(document.createTextNode(source.slice(cursor, idx)));
+    const mark = document.createElement('mark');
+    mark.textContent = source.slice(idx, idx + needle.length);
+    container.appendChild(mark);
+    cursor = idx + needle.length;
+    idx = lowerSource.indexOf(lowerNeedle, cursor);
+  }
+  if (cursor < source.length) container.appendChild(document.createTextNode(source.slice(cursor)));
+}
+
 function isVisible(node) {
   return !!(node && node.getClientRects().length);
 }
@@ -133,13 +196,35 @@ let unifiedSearchSeq = 0;
 
 function appendUnifiedItems(extraItems) {
   if (!isOpen || !extraItems.length) return;
+  ensureUnifiedStyles();
+  // Subtle divider header before the first unified hit; not selectable.
+  if (!list.querySelector('.lv-palette-section')) {
+    const header = el('div', 'lv-palette-section', 'Search results');
+    header.setAttribute('aria-disabled', 'true');
+    list.appendChild(header);
+  }
   const baseIdx = items.length;
   extraItems.forEach((item, offset) => {
     items.push(item);
-    const row = el('div', 'lv-palette-item');
+    // Two-line row: title + metadata + badge on line 1, snippet on line 2.
+    const row = el('div', 'lv-palette-item lv-palette-unified-row');
     row.setAttribute('role', 'option');
-    row.appendChild(el('span', null, item.label));
-    if (item.badge) row.appendChild(el('span', 'lv-palette-badge', item.badge));
+
+    const head = el('div', 'lv-palette-unified-head');
+    head.appendChild(el('span', 'lv-palette-unified-title', item.label));
+    const meta = [];
+    if (item.matchKind) meta.push(item.matchKind);
+    if (item.matchCount > 1) meta.push('(' + item.matchCount + ' matches)');
+    if (meta.length) head.appendChild(el('span', 'lv-palette-meta', meta.join(' ')));
+    if (item.badge) head.appendChild(el('span', 'lv-palette-badge', item.badge));
+    row.appendChild(head);
+
+    if (item.snippet) {
+      const snippet = el('div', 'lv-palette-snippet');
+      fillMarkedSnippet(snippet, item.snippet, item.query);
+      row.appendChild(snippet);
+    }
+
     row.addEventListener('click', () => runItem(baseIdx + offset));
     list.appendChild(row);
   });
@@ -157,31 +242,39 @@ function scheduleUnifiedSearch(rawQuery) {
       const data = await res.json();
       const grouped = data.results || {};
       const extra = [];
+      const pushHit = (hit, badge, run) => {
+        extra.push({
+          label: hit.title || badge,
+          badge,
+          run,
+          unified: true,
+          snippet: hit.snippet || '',
+          matchKind: hit.match_kind || '',
+          matchCount: Number(hit.match_count) || 0,
+          query,
+        });
+      };
       for (const hit of (grouped.projects || [])) {
-        extra.push({ label: hit.title || 'Project', badge: 'Project', run: () => { if (window.__lvOpenProjects) window.__lvOpenProjects(); } });
+        pushHit(hit, 'Project', () => { if (window.__lvOpenProjects) window.__lvOpenProjects(); });
       }
       for (const hit of (grouped.chats || [])) {
         const sid = hit.session_id || hit.id;
-        extra.push({
-          label: hit.title || 'Chat',
-          badge: 'Chat',
-          run: async () => {
-            try {
-              const mod = await import('../sessions.js');
-              if (mod && typeof mod.selectSession === 'function') {
-                await mod.selectSession(sid, { keepSidebar: true });
-                return;
-              }
-            } catch (_) { /* fall back */ }
-            window.location.href = '/?session=' + encodeURIComponent(sid);
-          },
+        pushHit(hit, 'Chat', async () => {
+          try {
+            const mod = await import('../sessions.js');
+            if (mod && typeof mod.selectSession === 'function') {
+              await mod.selectSession(sid, { keepSidebar: true });
+              return;
+            }
+          } catch (_) { /* fall back */ }
+          window.location.href = '/?session=' + encodeURIComponent(sid);
         });
       }
       for (const hit of (grouped.notes || [])) {
-        extra.push({ label: hit.title || 'Note', badge: 'Note', run: () => clickFirst(['#rail-notes', '#tool-notes-btn']) });
+        pushHit(hit, 'Note', () => clickFirst(['#rail-notes', '#tool-notes-btn']));
       }
       for (const hit of (grouped.documents || [])) {
-        extra.push({ label: hit.title || 'Document', badge: 'Doc', run: () => clickFirst(['#rail-documents', '#tool-documents-btn']) });
+        pushHit(hit, 'Doc', () => clickFirst(['#rail-documents', '#tool-documents-btn']));
       }
       appendUnifiedItems(extra);
     } catch (_) { /* ignore transient search errors */ }
