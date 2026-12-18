@@ -780,6 +780,35 @@ class AuthManager:
             self._save()
 
     @property
+    def signup_referral(self) -> Dict[str, Any]:
+        """Optional referral question/answer gate for self-registration."""
+        self._ensure_fresh_config()
+        raw = self._config.get("signup_referral")
+        if not isinstance(raw, dict):
+            return {"enabled": False, "question": "", "answer": ""}
+        question = str(raw.get("question") or "").strip()
+        answer = str(raw.get("answer") or "").strip()
+        enabled = bool(raw.get("enabled", False)) and bool(question) and bool(answer)
+        return {"enabled": enabled, "question": question, "answer": answer}
+
+    @signup_referral.setter
+    def signup_referral(self, value: Dict[str, Any]):
+        if not isinstance(value, dict):
+            value = {}
+        question = str(value.get("question") or "").strip()
+        answer = str(value.get("answer") or "").strip()
+        enabled = bool(value.get("enabled", False))
+        if enabled and (not question or not answer):
+            raise ValueError("Both referral question and answer are required when enabled")
+        with self._cross_process_lock():
+            self._config["signup_referral"] = {
+                "enabled": enabled,
+                "question": question,
+                "answer": answer,
+            }
+            self._save()
+
+    @property
     def default_signup_model_policy(self) -> Dict[str, Any]:
         """Default model access policy applied to newly registered users."""
         self._ensure_fresh_config()

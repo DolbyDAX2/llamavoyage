@@ -412,6 +412,57 @@ function initSignupToggle() {
     } catch (e) { toggle.checked = !toggle.checked; }
   });
   initSignupDefaultModels();
+  initSignupReferral();
+}
+
+async function initSignupReferral() {
+  const enabledEl = el('adm-signupReferralEnabled');
+  const questionEl = el('adm-signupReferralQuestion');
+  const answerEl = el('adm-signupReferralAnswer');
+  const saveBtn = el('adm-signupReferralSave');
+  const statusEl = el('adm-signupReferralStatus');
+  if (!enabledEl || !questionEl || !answerEl || !saveBtn) return;
+
+  try {
+    const res = await fetch('/api/auth/signup-referral', { credentials: 'same-origin' });
+    if (res.ok) {
+      const data = await res.json();
+      enabledEl.checked = !!data.enabled;
+      questionEl.value = data.question || '';
+      answerEl.value = data.answer || '';
+    }
+  } catch (_) {}
+
+  saveBtn.addEventListener('click', async () => {
+    const payload = {
+      enabled: !!enabledEl.checked,
+      question: questionEl.value.trim(),
+      answer: answerEl.value.trim(),
+    };
+    if (payload.enabled && (!payload.question || !payload.answer)) {
+      if (statusEl) statusEl.textContent = 'Enter both a question and an answer.';
+      return;
+    }
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch('/api/auth/signup-referral', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = data.detail || 'Failed to save.';
+      } else {
+        if (statusEl) statusEl.textContent = payload.enabled ? 'Saved (referral check active).' : 'Saved (referral check disabled).';
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = 'Network error.';
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
 }
 
 async function initSignupDefaultModels() {

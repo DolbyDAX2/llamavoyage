@@ -98,6 +98,12 @@ class SignupModelPolicyRequest(BaseModel):
     allowed_models_restricted: bool = True
     block_all_models: bool = False
 
+
+class SignupReferralRequest(BaseModel):
+    enabled: bool = False
+    question: str = ""
+    answer: str = ""
+
 SESSION_COOKIE = "odysseus_session"
 
 
@@ -184,10 +190,16 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(400, "Run setup first")
         if not auth_manager.signup_enabled:
             raise HTTPException(403, "Registration is disabled. Ask an admin for an account.")
-        expected_referral = os.environ.get("LLAMAVOYAGE_SIGNUP_REFERRAL_ANSWER", "Fatih").strip().replace("\u0307", "").casefold()
-        given_referral = (body.referral_answer or "").strip().lower().replace("\u0307", "").casefold()
-        if not expected_referral or given_referral != expected_referral:
-            raise HTTPException(403, "Referans sorusunun cevabı yanlış.")
+        referral = auth_manager.signup_referral
+        env_q = os.environ.get("LLAMAVOYAGE_SIGNUP_REFERRAL_QUESTION", "").strip()
+        env_a = os.environ.get("LLAMAVOYAGE_SIGNUP_REFERRAL_ANSWER", "").strip()
+        if not referral["enabled"] and env_q and env_a:
+            referral = {"enabled": True, "question": env_q, "answer": env_a}
+        if referral["enabled"]:
+            expected_referral = referral["answer"].strip().replace("\u0307", "").casefold()
+            given_referral = (body.referral_answer or "").strip().lower().replace("\u0307", "").casefold()
+            if not expected_referral or given_referral != expected_referral:
+                raise HTTPException(403, "Referans sorusunun cevabı yanlış.")
         if len(body.password) < PASSWORD_MIN_LENGTH:
             raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
         if len(body.password.encode("utf-8")) > 72:
@@ -272,6 +284,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         token = request.cookies.get(SESSION_COOKIE)
         result = auth_manager.status(token)
         result["signup_enabled"] = auth_manager.signup_enabled
+        referral = auth_manager.signup_referral
+        env_q = os.environ.get("LLAMAVOYAGE_SIGNUP_REFERRAL_QUESTION", "").strip()
+        env_a = os.environ.get("LLAMAVOYAGE_SIGNUP_REFERRAL_ANSWER", "").strip()
+        if not referral["enabled"] and env_q and env_a:
+            referral = {"enabled": True, "question": env_q, "answer": env_a}
+        result["signup_referral_enabled"] = bool(referral["enabled"])
+        result["signup_referral_question"] = referral["question"] if referral["enabled"] else ""
         # Include the caller's effective privileges so the frontend can
         # hide / dim UI controls the user isn't allowed to use. Admins get
         # ADMIN_PRIVILEGES (everything on), regular users get their stored
@@ -859,6 +878,30 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             "block_all_models": body.block_all_models,
         }
         return {"ok": True, **auth_manager.default_signup_model_policy}
+
+    @router.get("/signup-referral")
+    async def get_signup_referral(request: Request):
+        """Get signup referral question/answer configuration. Admin only."""
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        return auth_manager.signup_referral
+
+    @router.put("/signup-referral")
+    async def set_signup_referral(body: SignupReferralRequest, request: Request):
+        """Configure signup referral question/answer. Admin only."""
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        try:
+            auth_manager.signup_referral = {
+                "enabled": body.enabled,
+                "question": body.question,
+                "answer": body.answer,
+            }
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return {"ok": True, **auth_manager.signup_referral}
 
     @router.delete("/users")
     async def admin_delete_user(body: DeleteUserRequest, request: Request):
