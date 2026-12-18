@@ -600,7 +600,7 @@ function addSidebarButton() {
   item.setAttribute('role', 'button');
   item.setAttribute('tabindex', '0');
   item.title = 'Projects';
-  const icon = folderIcon();
+  const icon = makeRailIcon();
   icon.setAttribute('width', '14');
   icon.setAttribute('height', '14');
   icon.style.flexShrink = '0';

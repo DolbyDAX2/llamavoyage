@@ -162,7 +162,20 @@ function scheduleUnifiedSearch(rawQuery) {
       }
       for (const hit of (grouped.chats || [])) {
         const sid = hit.session_id || hit.id;
-        extra.push({ label: hit.title || 'Chat', badge: 'Chat', run: () => { if (typeof window.switchSession === 'function') window.switchSession(sid); else window.location.href = '/?session=' + encodeURIComponent(sid); } });
+        extra.push({
+          label: hit.title || 'Chat',
+          badge: 'Chat',
+          run: async () => {
+            try {
+              const mod = await import('../sessions.js');
+              if (mod && typeof mod.selectSession === 'function') {
+                await mod.selectSession(sid, { keepSidebar: true });
+                return;
+              }
+            } catch (_) { /* fall back */ }
+            window.location.href = '/?session=' + encodeURIComponent(sid);
+          },
+        });
       }
       for (const hit of (grouped.notes || [])) {
         extra.push({ label: hit.title || 'Note', badge: 'Note', run: () => clickFirst(['#rail-notes', '#tool-notes-btn']) });
