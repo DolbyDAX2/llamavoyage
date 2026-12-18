@@ -11,7 +11,7 @@ import { initCommandPalette } from './commandPalette.js?v=1.2.0';
 import { initReplyEnhancer } from './replyEnhancer.js?v=1.1.0';
 import { initVoiceLoop } from './voiceLoop.js?v=1.1.7';
 import { initPolish } from './polish.js?v=1.1.3';
-import { initProjects } from './projects.js?v=1.0.0';
+import { initProjects } from './projects.js?v=1.0.1';
 import { initSideThreads } from './sideThreads.js?v=1.0.0';
 
 const MODULES = [

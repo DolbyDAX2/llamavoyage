@@ -20,6 +20,7 @@
 const STYLE_ID = 'lv-projects-style';
 const OVERLAY_ID = 'lv-projects-overlay';
 const RAIL_BTN_ID = 'lv-rail-projects';
+const SIDEBAR_BTN_ID = 'lv-tool-projects-btn';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SNIPPET_LEN = 120;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -590,11 +591,38 @@ function closeProjectsModal() {
  * Initialize the projects manager: inject styles and add the rail button.
  * Idempotent per page load.
  */
+function addSidebarButton() {
+  if (document.getElementById(SIDEBAR_BTN_ID)) return;
+  const anchor = document.getElementById('tool-cookbook-btn') || document.getElementById('tool-compare-btn');
+  if (!anchor || !anchor.parentNode) return;
+  const item = el('div', 'list-item');
+  item.id = SIDEBAR_BTN_ID;
+  item.setAttribute('role', 'button');
+  item.setAttribute('tabindex', '0');
+  item.title = 'Projects';
+  const icon = folderIcon();
+  icon.setAttribute('width', '14');
+  icon.setAttribute('height', '14');
+  icon.style.flexShrink = '0';
+  icon.style.opacity = '0.5';
+  item.appendChild(icon);
+  item.appendChild(el('span', 'grow', 'Projects'));
+  item.addEventListener('click', () => openProjectsModal());
+  item.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openProjectsModal();
+    }
+  });
+  anchor.parentNode.insertBefore(item, anchor);
+}
+
 export function initProjects() {
   if (initialized) return;
   initialized = true;
   injectStyle();
   addRailButton();
+  addSidebarButton();
 }
 
 export { openProjectsModal, closeProjectsModal };
