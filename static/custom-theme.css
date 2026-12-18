@@ -1574,3 +1574,11 @@ html.ody-sidebar-mini .icon-rail > * {
     transition: none !important;
   }
 }
+
+/* ── LlamaVoyage: hide Cookbook UI (models are managed via LlamaTray) ── */
+#rail-cookbook,
+#tool-cookbook-btn,
+#cookbook-modal,
+label.vis-row:has(input[data-ui-key="tool-cookbook"]) {
+  display: none !important;
+}

@@ -226,6 +226,23 @@ DEFAULT_SETTINGS = {
         "admin_panel": "ctrl+shift+u",
         "cancel": "escape",
     },
+    # LlamaVoyage uses LlamaTray instead of Cookbook for local/remote model serving.
+    # Keep Cookbook routes/modules intact for clean upstream merges, but disable its
+    # tool schemas by default so they do not bloat agent prompts or confuse models.
+    "disabled_tools": [
+        "download_model",
+        "serve_model",
+        "serve_preset",
+        "list_serve_presets",
+        "list_served_models",
+        "stop_served_model",
+        "tail_serve_output",
+        "list_downloads",
+        "cancel_download",
+        "list_cached_models",
+        "list_cookbook_servers",
+        "adopt_served_model",
+    ],
 }
 
 
