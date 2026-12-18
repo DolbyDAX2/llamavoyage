@@ -67,7 +67,7 @@ logger = logging.getLogger(__name__)
 from core.atomic_io import atomic_write_json as _atomic_write_json  # noqa: E402
 
 DEFAULT_PRIVILEGES = {
-    "can_use_agent": False,
+    "can_use_agent": True,
     "can_use_browser": True,
     "can_use_bash": False,
     "can_use_documents": True,
