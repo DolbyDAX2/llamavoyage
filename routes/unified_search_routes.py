@@ -1,5 +1,5 @@
-"""Unified search API - one endpoint across the caller's chats, notes,
-documents, and projects."""
+"""Unified search API - one endpoint across the caller's files, chats,
+notes, documents, and projects."""
 import asyncio
 import logging
 
@@ -25,9 +25,10 @@ def setup_unified_search_routes() -> APIRouter:
     ):
         """Search all entity types owned by the caller.
 
-        ``types`` is a comma-separated subset of chats,notes,documents,projects;
-        empty means "search everything". The blocking DB work runs in a thread
-        so the event loop stays free.
+        ``types`` is a comma-separated subset of
+        files,chats,notes,documents,projects; empty means "search
+        everything". The blocking DB work runs in a thread so the event
+        loop stays free.
         """
         owner = effective_user(request)
         if not owner:

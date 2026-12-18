@@ -149,7 +149,7 @@ function collectItems() {
   collected.push(
     { label: 'New Chat', run: () => clickFirst(['#sidebar-new-chat-btn', '#rail-new-session']) },
     { label: 'Projects', badge: 'Voyage', run: () => { if (window.__lvOpenProjects) window.__lvOpenProjects(); } },
-    { label: 'Search Chats', run: () => clickFirst(['#sidebar-search-btn', '#rail-search-btn']) },
+    { label: 'Unified Search', badge: 'Ctrl+K', run: () => { if (window.__lvOpenUnifiedSearch) window.__lvOpenUnifiedSearch(); else clickFirst(['#sidebar-search-btn', '#rail-search-btn']); } },
     { label: 'Settings', run: () => clickFirst(['#rail-settings', '#user-bar-settings']) },
     { label: 'Toggle Sidebar', run: () => clickFirst(['#sidebar-toggle-btn', '#hamburger-btn']) },
     { label: 'Toggle Nobody Mode', run: () => clickFirst(['#incognito-btn']) },

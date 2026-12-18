@@ -1,4 +1,4 @@
-"""Owner-scoped unified search across chats, notes, documents, and projects.
+"""Owner-scoped unified search across files, chats, notes, documents, and projects.
 
 Every query is filtered strictly by the authenticated owner and uses
 parameterized SQLAlchemy text/ORM statements with case-insensitive LIKE.
@@ -8,11 +8,16 @@ Each result row carries the context the UI needs to explain *why* it
 matched:
 
 - ``snippet``     — whitespace-collapsed excerpt centered on the match
-- ``match_kind``  — ``title`` / ``message`` / ``file`` for chats,
-                    ``title`` / ``content`` for notes, documents, projects
+- ``match_kind``  — ``title`` / ``message`` / ``file`` for chats, ``file``
+                    for files, ``title`` / ``content`` for notes, documents,
+                    projects
 - ``match_count`` — chats only: distinct matching messages inside the
                     session (chat rows are deduplicated to one per session)
+- ``message_id``  — chats/files: the exact message the UI should jump to
+                    (chats report the newest matching message, or ``None``
+                    for title-only matches)
 """
+import json
 import logging
 import re
 from typing import Optional
@@ -24,7 +29,7 @@ from core.database import SessionLocal, Session, ChatMessage, Note, Document, Pr
 
 logger = logging.getLogger(__name__)
 
-_ALLOWED_TYPES = ("chats", "notes", "documents", "projects")
+_ALLOWED_TYPES = ("files", "chats", "notes", "documents", "projects")
 _MAX_LIMIT = 25
 _LIKE_ESCAPE = "\\"
 _SNIPPET_RADIUS = 55
@@ -124,14 +129,84 @@ def _empty_results() -> dict:
     return {name: [] for name in _ALLOWED_TYPES}
 
 
+def _search_files(db, owner: str, pattern: str, q: str, limit: int) -> list:
+    """Files attached to the owner's chat messages, matched by attachment name.
+
+    Scans ``chat_messages.metadata`` (JSON text) of the owner's sessions for
+    an ``attachments`` list and reports every attachment whose ``name``
+    contains ``q`` (case-insensitive) — even when the message content itself
+    is just a placeholder like ``"[Attached non-text file]"``. Rows arrive
+    newest-first (message timestamp) and are deduplicated by
+    ``(session_id, message_id, filename)``. The ``Session.owner`` filter
+    guarantees another user's files never leak into these results.
+    """
+    rows = (
+        db.query(ChatMessage, Session)
+        .join(Session, Session.id == ChatMessage.session_id)
+        .filter(
+            Session.owner == owner,
+            ChatMessage.meta_data.ilike(pattern, escape=_LIKE_ESCAPE),
+        )
+        .order_by(ChatMessage.timestamp.desc())
+        .all()
+    )
+
+    q_lower = q.lower()
+    out = []
+    seen = set()
+    for msg, sess in rows:
+        if len(out) >= limit:
+            break
+        try:
+            meta = json.loads(msg.meta_data) if msg.meta_data else None
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        attachments = meta.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        sess_name = sess.name or "Untitled chat"
+        for att in attachments:
+            if not isinstance(att, dict):
+                continue
+            name = att.get("name")
+            if not name or q_lower not in str(name).lower():
+                continue
+            name = str(name)
+            key = (msg.session_id, msg.id, name.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "type": "file",
+                    "id": str(att.get("id") or f"{msg.id}:{name}"),
+                    "title": name,
+                    "session_id": msg.session_id,
+                    "session_title": sess_name,
+                    "message_id": msg.id,
+                    "mime": str(att.get("mime") or ""),
+                    "snippet": f"Attached in: {sess_name}",
+                    "match_kind": "file",
+                    "updated_at": _iso(msg.timestamp),
+                }
+            )
+            if len(out) >= limit:
+                break
+    return out
+
+
 def _search_chats(db, owner: str, pattern: str, q: str, limit: int) -> list:
     """One row per matching session; session-name hits ordered first.
 
     A session matching both by name and by message content appears exactly
     once: the title snippet is kept when ``q`` occurs in the session name,
-    otherwise the most informative message/file snippet wins (a ``file``
-    hit beats a plain ``message`` hit; ties go to the newest message).
-    ``match_count`` counts the distinct matching messages of the session.
+    otherwise the snippet of the *latest* matching message wins so it agrees
+    with ``message_id`` — the newest matching message the UI jumps to.
+    ``match_count`` counts the distinct matching messages of the session;
+    ``match_kind`` still upgrades a plain ``message`` hit to ``file`` when
+    any matching message carries an attachment/file reference.
     """
     q_lower = q.lower()
 
@@ -165,7 +240,8 @@ def _search_chats(db, owner: str, pattern: str, q: str, limit: int) -> list:
             "snippet": _make_snippet(s.name or "", q),
             "messages": 0,
             "best_kind": None,
-            "best_snippet": "",
+            "latest_msg_id": None,
+            "latest_snippet": "",
         }
 
     for msg, s in message_rows:
@@ -177,29 +253,37 @@ def _search_chats(db, owner: str, pattern: str, q: str, limit: int) -> list:
                 "snippet": "",
                 "messages": 0,
                 "best_kind": None,
-                "best_snippet": "",
+                "latest_msg_id": None,
+                "latest_snippet": "",
             }
             agg[s.id] = rec
         rec["messages"] += 1
         kind = _classify_message_hit(msg.content, q)
-        # Rows are newest-first: keep the first snippet, but upgrade to a
-        # "file" hit when one exists — it explains the match most precisely.
+        # Rows are newest-first: the first matching message of a session is
+        # its latest one — remember it so the snippet and ``message_id``
+        # always point at the same (jumpable) message.
+        if rec["latest_msg_id"] is None:
+            rec["latest_msg_id"] = msg.id
+            rec["latest_snippet"] = _make_snippet(msg.content, q)
+        # Upgrade the reported kind to a "file" hit when one exists — it
+        # explains why the session matched most precisely.
         if rec["best_kind"] is None or (kind == "file" and rec["best_kind"] != "file"):
             rec["best_kind"] = kind
-            rec["best_snippet"] = _make_snippet(msg.content, q)
 
     out = []
     for rec in agg.values():
         s = rec["session"]
+        message_id = rec["latest_msg_id"]
         if rec["kind"] == "title":
             kind, snippet = "title", rec["snippet"]
-            # Title plus message hits: prefer the message/file snippet when
-            # the query isn't actually part of the session name.
-            if rec["best_snippet"] and q_lower not in (s.name or "").lower():
-                kind, snippet = rec["best_kind"], rec["best_snippet"]
+            # Title plus message hits: show/jump to the latest matching
+            # message when the query isn't actually part of the session name.
+            if rec["messages"] and q_lower not in (s.name or "").lower():
+                kind, snippet = rec["best_kind"], rec["latest_snippet"]
         else:
-            # Message-only session: the best (newest, or file-upgraded) hit.
-            kind, snippet = rec["best_kind"], rec["best_snippet"]
+            # Message-only session: snippet/jump target come from the latest
+            # matching message; the kind keeps the file-upgrade signal.
+            kind, snippet = rec["best_kind"], rec["latest_snippet"]
         out.append(
             {
                 "type": "chat",
@@ -207,6 +291,7 @@ def _search_chats(db, owner: str, pattern: str, q: str, limit: int) -> list:
                 "session_id": s.id,
                 "title": s.name or "Untitled chat",
                 "snippet": snippet,
+                "message_id": message_id,
                 "match_kind": kind,
                 "match_count": rec["messages"],
                 "updated_at": _iso(s.updated_at),
@@ -361,21 +446,24 @@ def _search_projects(db, owner: str, pattern: str, q: str, limit: int) -> list:
 
 
 def search(owner: str, q: str, types: list[str] | None = None, limit: int = 10) -> dict:
-    """Search the owner's chats, notes, documents, and projects.
+    """Search the owner's files, chats, notes, documents, and projects.
 
     Args:
         owner: authenticated username; every query is filtered by it.
         q: raw query string (stripped; empty query returns no results).
-        types: optional subset of {"chats", "notes", "documents", "projects"};
-            None/empty (or nothing valid) searches all four.
+        types: optional subset of {"files", "chats", "notes", "documents",
+            "projects"}; None/empty (or nothing valid) searches all five.
         limit: per-type result cap, clamped to [1, 25].
 
     Returns:
-        ``{"query": q, "results": {...four lists...}, "total": N}``. Each
+        ``{"query": q, "results": {...five lists...}, "total": N}``. Each
         item carries ``{"type", "id", "title", "snippet", "match_kind",
-        "updated_at"}``; chat items additionally carry ``"session_id"`` and
+        "updated_at"}``; chat items additionally carry ``"session_id"``,
         ``"match_count"`` (distinct matching messages in that session —
-        chat rows are deduplicated to one row per session).
+        chat rows are deduplicated to one row per session) and
+        ``"message_id"`` (newest matching message, or None for title-only
+        matches); file items additionally carry ``"session_id"``,
+        ``"session_title"`` and ``"message_id"`` (the attachment's message).
     """
     q = (q or "").strip()
     limit = _clamp_limit(limit)
@@ -392,6 +480,8 @@ def search(owner: str, q: str, types: list[str] | None = None, limit: int = 10) 
 
     db = SessionLocal()
     try:
+        if "files" in active:
+            results["files"] = _search_files(db, owner, pattern, q, limit)
         if "chats" in active:
             results["chats"] = _search_chats(db, owner, pattern, q, limit)
         if "notes" in active:

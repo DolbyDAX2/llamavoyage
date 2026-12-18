@@ -7,12 +7,13 @@
 
 import { initThemeBridge } from './themeBridge.js?v=1.1.2';
 import { initRailIndicator } from './railIndicator.js?v=1.1.0';
-import { initCommandPalette } from './commandPalette.js?v=1.2.2';
+import { initCommandPalette } from './commandPalette.js?v=1.2.3';
 import { initReplyEnhancer } from './replyEnhancer.js?v=1.1.0';
 import { initVoiceLoop } from './voiceLoop.js?v=1.1.7';
 import { initPolish } from './polish.js?v=1.1.3';
 import { initProjects } from './projects.js?v=1.0.2';
 import { initSideThreads } from './sideThreads.js?v=1.0.0';
+import { initUnifiedSearch } from './unifiedSearch.js?v=1.0.0';
 
 const MODULES = [
   ['themeBridge', initThemeBridge],
@@ -23,6 +24,7 @@ const MODULES = [
   ['polish', initPolish],
   ['projects', initProjects],
   ['sideThreads', initSideThreads],
+  ['unifiedSearch', initUnifiedSearch],
 ];
 
 function initAll() {
