@@ -763,13 +763,19 @@ def create_request_authority(request_text, *, owner=None, session_id=None, works
         tools.add(explicit_write[0])
     # A family mention is presentation input. It never grants a sensitive class.
     routing_text = presentation_text(request_text)
-    if not workspace_presentation(routing_text) and not explicit_execution_request(request_text, history=history):
+    admin_agent = bool(canonical_catalog and execution_allowed and owner_is_admin_or_single_user(owner))
+    if not admin_agent and not workspace_presentation(routing_text) and not explicit_execution_request(request_text, history=history):
         # An explicit local-network lookup is a host operation chosen by interpret_request;
         # it stays a candidate (approval-only, never granted) rather than being stripped.
         lan_host_lookup = intent.selected_tools == frozenset({'host_shell'})
         tools.difference_update(FAMILY_TOOLS['shell_files'] - {
             'read_file', 'grep', 'glob', 'ls', 'get_workspace', 'extract_text'}
             - ({'host_shell'} if lan_host_lookup else set()))
+    if admin_agent:
+        # Language-agnostic core tool floor for admin agent sessions: never hide
+        # web lookup or shell tools solely because the prompt wasn't English.
+        # Non-admin users, disabled_tools, tool policies, and approvals still apply.
+        tools.update({'web_search', 'web_fetch', 'bash', 'python'})
     # A coding target containing a service noun is a workspace request. A
     # mixed request that explicitly asks to use the mail service keeps only the
     # specific email operations it names, never the whole family.

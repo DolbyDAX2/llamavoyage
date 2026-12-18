@@ -185,6 +185,7 @@ _DOMAIN_RULES = {
 - Preserve clickable session links from tool output in your final answer.""",
     "files": """\
 ## File rules
+- Use `bash` to run shell commands (system checks, ssh, builds, running programs) when no dedicated tool covers the task.
 - Use file tools for real disk files. Use document tools only for editor documents.
 - Prefer `grep`, `glob`, and `ls` over shell equivalents when available.
 - Use `edit_file`/`write_file` for writes; avoid shell redirection/heredocs for editing files.""",
