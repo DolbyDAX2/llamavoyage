@@ -293,7 +293,7 @@ def explanatory_request(text):
     return bool(_EXPLANATION.match(presentation_text(text)))
 
 
-def explicit_execution_request(text):
+def explicit_execution_request(text, *, history=()):
     """True when the request itself asks to run a command or use a shell.
 
     A bare verb such as "ping the router" is not an execution request. Neither
@@ -319,6 +319,9 @@ def explicit_execution_request(text):
                 if following and (_NEGATION_CORE.search(following) or _EXPLANATION.match(following)):
                     continue
                 return True
+    from src.turn_contract import _turkish_requested_families
+    if "shell_files" in _turkish_requested_families(text, history):
+        return True
     return False
 
 

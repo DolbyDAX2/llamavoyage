@@ -763,7 +763,7 @@ def create_request_authority(request_text, *, owner=None, session_id=None, works
         tools.add(explicit_write[0])
     # A family mention is presentation input. It never grants a sensitive class.
     routing_text = presentation_text(request_text)
-    if not workspace_presentation(routing_text) and not explicit_execution_request(request_text):
+    if not workspace_presentation(routing_text) and not explicit_execution_request(request_text, history=history):
         # An explicit local-network lookup is a host operation chosen by interpret_request;
         # it stays a candidate (approval-only, never granted) rather than being stripped.
         lan_host_lookup = intent.selected_tools == frozenset({'host_shell'})
