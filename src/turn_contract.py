@@ -4926,6 +4926,85 @@ def corrected_browser_target(message: str, history: Iterable = ()) -> dict | Non
     return None
 
 
+def _turkish_fold(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("İ", "i")
+        .replace("I", "ı")
+        .lower()
+        .strip()
+    )
+
+
+_TURKISH_PROHIBITION_ONLY = re.compile(
+    r"^\s*(?:lütfen\s+)?(?:sakın\s+)?(?:web(?:de|te|ten)?|internet(?:te|ten)?|online|"
+    r"arama|araştırma|araştırmayı|komut(?:u|unu)?|shell|bash|terminal|sunucuda)\s*"
+    r"(?:yapma|etme|arama|araştırma|bakma|çalıştırma|kullanma|gösterme|listeleme)[.!?\s]*$"
+)
+_TURKISH_WEB_REQUEST = re.compile(
+    r"(?:"
+    r"\b(?:web(?:de|te|ten)?|internet(?:te|ten)?|online)\s+(?:\S+\s+){0,3}"
+    r"(?:araştır\w*|ara\b|arama\s+yap\w*|bul\w*|bak\w*|tara\w*|sorgula\w*|kontrol\s+et\w*)"
+    r"|\b(?:araştır(?:ır\s+mısın|abilir\s+misin|ıver|sana|ın|ınız)?|araştırma(?:sı|sını)?\s+(?:yap\w*|et\w*))\b"
+    r"|\b(?:ara\s+bul|bul\s+getir|bulup\s+getir|web\s+aramas[ıi]|internet\s+aramas[ıi])\b"
+    r"|\b(?:güncel\s+(?:bilgi\w*|haber\w*)|son\s+haber\w*|hava\s+durumu\w*)\b"
+    r"|\b(?:tekrar|yeniden|bi(?:r)?\s+daha)\s+ara(?:ştır\w*)?\b"
+    r")"
+)
+_TURKISH_WEB_NEGATION = re.compile(
+    r"\b(?:araştırma\s+yapma\w*|arama\s+yapma\w*|araştırma\s+yok|internete\s+bakma\w*|webde\s+arama\w*|araştırmadan|aramadan)\b"
+)
+_TURKISH_SHELL_REQUEST = re.compile(
+    r"(?:"
+    r"\b(?:komut(?:u|unu|ları|larını)?|terminal(?:de|den)?|kabuk(?:ta|tan)?|shell'?de|bash'?te)\s+(?:\S+\s+){0,4}"
+    r"(?:çalıştır\w*|koştur\w*|yürüt\w*|dene\w*|göster\w*|listele\w*|kontrol\s+et\w*|bak\w*)"
+    r"|\bsunucu(?:da|daki)?\s+(?:\S+\s+){0,4}"
+    r"(?:çalıştır\w*|koştur\w*|listele\w*|kontrol\s+et\w*|göster\w*|bak\w*|durum\w*|docker\b|pwd\b|systemctl\b|journalctl\b|df\b|free\b|ps\b|ss\b|ls\b|cat\b|grep\b|tail\b)"
+    r"|\b(?:pwd|docker|systemctl|journalctl|uname|whoami|hostname|uptime)\b.{0,40}"
+    r"(?:çalıştır\w*|göster\w*|listele\w*|kontrol\s+et\w*|bak\w*|getir\w*|çıktı\w*)"
+    r")"
+)
+_TURKISH_SHELL_NEGATION = re.compile(
+    r"\b(?:çalıştırma\w*|koşturma\w*|yürütme\w*|çalıştırmadan)\b"
+)
+_TURKISH_RETRY_FOLLOWUP = re.compile(
+    r"^(?:lütfen\s+|hadi\s+|bir\s+|bi\s+)?(?:tekrar|yeniden|bi(?:r)?\s+daha|gene)\s+"
+    r"(?:dene(?:r\s+misin|sene|yin|yebilir\s+misin)?|yap(?:sana|ar\s+mısın)?|bak(?:sana|ar\s+mısın)?|çalıştır(?:sana|ır\s+mısın)?)[.!?\s]*$"
+)
+
+
+def _turkish_requested_families(raw_text: str, history: Iterable = ()) -> frozenset[str]:
+    folded = _turkish_fold(raw_text)
+    if not folded or _TURKISH_PROHIBITION_ONLY.fullmatch(folded):
+        return frozenset()
+    families: set[str] = set()
+    if _TURKISH_WEB_REQUEST.search(folded) and not _TURKISH_WEB_NEGATION.search(folded):
+        families.add("search_browser")
+    if _TURKISH_SHELL_REQUEST.search(folded) and not _TURKISH_SHELL_NEGATION.search(folded):
+        families.add("shell_files")
+    if not families and _TURKISH_RETRY_FOLLOWUP.fullmatch(folded):
+        # Inherit the most recent prior user capability on terse Turkish retries ("Tekrar dene").
+        seen_users = 0
+        for row in reversed(tuple(history)):
+            if isinstance(row, dict) and row.get("_harness_control"):
+                continue
+            role = row.get("role") if isinstance(row, dict) else getattr(row, "role", "")
+            if role != "user":
+                continue
+            content = row.get("content", "") if isinstance(row, dict) else getattr(row, "content", "")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if _turkish_fold(content) == folded:
+                continue
+            seen_users += 1
+            prior = requested_capabilities(content, ())
+            if prior:
+                return prior
+            if seen_users >= 2:
+                break
+    return frozenset(families)
+
+
 def requested_capabilities(message: str, history: Iterable = (), *, active_document=False, workspace=False, image_attachment=False) -> frozenset[str]:
     """Classify once; inherit a prior capability only for a referential follow-up."""
     message = _routing_email_scope(editor_request_instructions(message))
@@ -5071,6 +5150,12 @@ def requested_capabilities(message: str, history: Iterable = (), *, active_docum
         # Explicitly asking Odysseus to look online is sufficient web intent,
         # including referential follow-ups such as "Can you look online?".
         return frozenset({"search_browser"})
+    # Turkish capability routing: upstream _FAMILY_WORDS/_ACTION are English-only,
+    # so Turkish web search, shell/command, and retry follow-ups otherwise receive
+    # empty request authority and fail with request_authority_denied.
+    _tr_families = _turkish_requested_families(raw_text, history)
+    if _tr_families:
+        return _tr_families
     if (
         len(concrete_urls) >= 2
         and re.search(r"\b(?:open|fetch|read|retrieve|check|use)\b", text, re.I)
