@@ -14,6 +14,10 @@ import { initPolish } from './polish.js?v=1.1.3';
 import { initProjects } from './projects.js?v=1.0.2';
 import { initSideThreads } from './sideThreads.js?v=1.0.0';
 import { initUnifiedSearch } from './unifiedSearch.js?v=1.0.0';
+import { initSourceControl } from './sourceControl.js?v=1.0.0';
+import { initUnifiedLibrary } from './unifiedLibrary.js?v=1.0.0';
+import { initBrain } from './brain.js?v=1.0.0';
+import { initActivity } from './activity.js?v=1.0.0';
 
 const MODULES = [
   ['themeBridge', initThemeBridge],
@@ -25,6 +29,10 @@ const MODULES = [
   ['projects', initProjects],
   ['sideThreads', initSideThreads],
   ['unifiedSearch', initUnifiedSearch],
+  ['sourceControl', initSourceControl],
+  ['unifiedLibrary', initUnifiedLibrary],
+  ['brain', initBrain],
+  ['activity', initActivity],
 ];
 
 function initAll() {

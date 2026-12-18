@@ -897,6 +897,18 @@ from routes.unified_search_routes import setup_unified_search_routes
 app.include_router(setup_unified_search_routes())
 from routes.side_thread_routes import setup_side_thread_routes
 app.include_router(setup_side_thread_routes(session_manager=session_manager))
+from routes.git_routes import setup_git_routes
+app.include_router(setup_git_routes())
+from routes.library_routes import setup_library_routes
+app.include_router(setup_library_routes(session_manager=session_manager))
+from routes.brain_routes import setup_brain_routes
+app.include_router(setup_brain_routes())
+from routes.activity_routes import setup_activity_routes
+app.include_router(setup_activity_routes())
+from routes.mobile_routes import setup_mobile_routes
+app.include_router(setup_mobile_routes(session_manager=session_manager))
+from routes.push_routes import setup_push_routes
+app.include_router(setup_push_routes())
 
 # Presets
 from routes.preset_routes import setup_preset_routes
