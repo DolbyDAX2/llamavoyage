@@ -85,6 +85,7 @@ function collectItems() {
   // Core actions.
   collected.push(
     { label: 'New Chat', run: () => clickFirst(['#sidebar-new-chat-btn', '#rail-new-session']) },
+    { label: 'Projects', badge: 'Voyage', run: () => { if (window.__lvOpenProjects) window.__lvOpenProjects(); } },
     { label: 'Search Chats', run: () => clickFirst(['#sidebar-search-btn', '#rail-search-btn']) },
     { label: 'Settings', run: () => clickFirst(['#rail-settings', '#user-bar-settings']) },
     { label: 'Toggle Sidebar', run: () => clickFirst(['#sidebar-toggle-btn', '#hamburger-btn']) },
@@ -127,6 +128,53 @@ function setSelected(index) {
   selectedIndex = index;
 }
 
+let unifiedSearchTimer = null;
+let unifiedSearchSeq = 0;
+
+function appendUnifiedItems(extraItems) {
+  if (!isOpen || !extraItems.length) return;
+  const baseIdx = items.length;
+  extraItems.forEach((item, offset) => {
+    items.push(item);
+    const row = el('div', 'lv-palette-item');
+    row.setAttribute('role', 'option');
+    row.appendChild(el('span', null, item.label));
+    if (item.badge) row.appendChild(el('span', 'lv-palette-badge', item.badge));
+    row.addEventListener('click', () => runItem(baseIdx + offset));
+    list.appendChild(row);
+  });
+}
+
+function scheduleUnifiedSearch(rawQuery) {
+  if (unifiedSearchTimer) clearTimeout(unifiedSearchTimer);
+  const query = (rawQuery || '').trim();
+  if (query.length < 2) return;
+  const seq = ++unifiedSearchSeq;
+  unifiedSearchTimer = setTimeout(async () => {
+    try {
+      const res = await fetch('/api/search/all?limit=5&q=' + encodeURIComponent(query), { credentials: 'same-origin' });
+      if (!res.ok || seq !== unifiedSearchSeq || !isOpen) return;
+      const data = await res.json();
+      const grouped = data.results || {};
+      const extra = [];
+      for (const hit of (grouped.projects || [])) {
+        extra.push({ label: hit.title || 'Project', badge: 'Project', run: () => { if (window.__lvOpenProjects) window.__lvOpenProjects(); } });
+      }
+      for (const hit of (grouped.chats || [])) {
+        const sid = hit.session_id || hit.id;
+        extra.push({ label: hit.title || 'Chat', badge: 'Chat', run: () => { if (typeof window.switchSession === 'function') window.switchSession(sid); else window.location.href = '/?session=' + encodeURIComponent(sid); } });
+      }
+      for (const hit of (grouped.notes || [])) {
+        extra.push({ label: hit.title || 'Note', badge: 'Note', run: () => clickFirst(['#rail-notes', '#tool-notes-btn']) });
+      }
+      for (const hit of (grouped.documents || [])) {
+        extra.push({ label: hit.title || 'Document', badge: 'Doc', run: () => clickFirst(['#rail-documents', '#tool-documents-btn']) });
+      }
+      appendUnifiedItems(extra);
+    } catch (_) { /* ignore transient search errors */ }
+  }, 180);
+}
+
 function render(filter) {
   list.textContent = '';
   const query = (filter || '').trim().toLowerCase();
@@ -139,6 +187,7 @@ function render(filter) {
     empty.style.opacity = '0.5';
     empty.style.cursor = 'default';
     list.appendChild(empty);
+    scheduleUnifiedSearch(filter);
     return;
   }
 
@@ -151,6 +200,7 @@ function render(filter) {
     list.appendChild(row);
   });
   setSelected(selectedIndex);
+  scheduleUnifiedSearch(filter);
 }
 
 function runItem(index) {

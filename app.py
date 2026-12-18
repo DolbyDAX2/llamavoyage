@@ -890,6 +890,14 @@ app.include_router(history_router)
 from routes.search.search_routes import setup_search_routes
 app.include_router(setup_search_routes(config))
 
+# Voyage: Projects, Unified Search, Side-threads
+from routes.project_routes import setup_project_routes
+app.include_router(setup_project_routes(session_manager=session_manager))
+from routes.unified_search_routes import setup_unified_search_routes
+app.include_router(setup_unified_search_routes())
+from routes.side_thread_routes import setup_side_thread_routes
+app.include_router(setup_side_thread_routes(session_manager=session_manager))
+
 # Presets
 from routes.preset_routes import setup_preset_routes
 app.include_router(setup_preset_routes(preset_manager))
