@@ -968,7 +968,7 @@ def image_edit_followup(message: str, history: Iterable, *, image_attachment=Fal
         text, re.I,
     ))
     _tr_edit = bool(re.search(
-        r'\b(?:ekle|koy|tutsun|giysin|taksın|değiştir|kaldır|çıkar|düzenle|dönüştür|çevir|olsun)\b',
+        r'\b(?:ekle|koy|tut(?:sun|acak|an|ar)?|giy(?:sin|dir)?|tak(?:sın|ar)?|değiştir|kaldır|çıkar|düzenle|dönüştür|çevir|olsun|yap(?:ar|sana|abilir)?)\w*\b',
         text, re.I,
     ))
     if not (_en_edit or _tr_edit):

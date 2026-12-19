@@ -776,6 +776,8 @@ def create_request_authority(request_text, *, owner=None, session_id=None, works
         # web lookup or shell tools solely because the prompt wasn't English.
         # Non-admin users, disabled_tools, tool policies, and approvals still apply.
         tools.update({'web_search', 'web_fetch', 'bash', 'python'})
+        if image_attachment:
+            tools.add('edit_image')
     # A coding target containing a service noun is a workspace request. A
     # mixed request that explicitly asks to use the mail service keeps only the
     # specific email operations it names, never the whole family.
