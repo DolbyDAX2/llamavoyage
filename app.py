@@ -357,6 +357,8 @@ if AUTH_ENABLED:
         "/api/auth/signup",
         "/api/auth/login",
         "/api/auth/logout",
+        "/api/mobile/login",
+        "/api/mobile/logout",
         "/api/auth/status",
         "/api/auth/features",
         "/api/auth/integrations/presets",

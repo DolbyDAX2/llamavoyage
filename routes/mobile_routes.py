@@ -39,13 +39,16 @@ auth-disabled / first-run loopback mode (single-user convention, same as
 routes/activity_routes.py), where everything is the local operator's data.
 """
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Any, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import func, or_
 
+from core.auth import TOKEN_TTL
 from core.database import (
     ChatMessage,
     NotificationLog,
@@ -54,6 +57,7 @@ from core.database import (
     SessionLocal,
     SessionProject,
 )
+from routes.auth_routes import SESSION_COOKIE, _secure_cookie
 from src.auth_helpers import (
     effective_user,
     is_delegated_credential,
@@ -61,10 +65,20 @@ from src.auth_helpers import (
 )
 from src.constants import APP_VERSION
 from src.owner_identity import auth_disabled
+from src.rate_limiter import RateLimiter, extract_client_ip
 
 logger = logging.getLogger(__name__)
 
 MAX_LIMIT = 100  # hard clamp for every list endpoint
+_mobile_login_limiter = RateLimiter(max_requests=15, window_seconds=60)
+
+
+class MobileLoginRequest(BaseModel):
+    username: str
+    password: str
+    totp_code: str = ""
+    remember: bool = True
+    device_label: str = ""
 
 
 def _clamp_limit(limit: Any, default: int) -> int:
@@ -177,6 +191,124 @@ def setup_mobile_routes(session_manager=None) -> APIRouter:
     ``setup_side_thread_routes`` / ``setup_admin_wipe_routes``.
     """
     router = APIRouter(prefix="/api/mobile", tags=["mobile"])
+
+    @router.post("/login")
+    async def mobile_login(body: MobileLoginRequest, request: Request, response: Response):
+        """Authenticate with username/password (and optional 2FA) for mobile clients.
+
+        Sets the first-party ``SESSION_COOKIE`` so mobile clients using a
+        persistent cookie jar (e.g. OkHttp on Android) have full access to
+        all existing chat/session/upload/approval/model endpoints.
+        """
+        if not _mobile_login_limiter.check(extract_client_ip(request)):
+            raise HTTPException(429, "Too many requests - try again later")
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        if auth_mgr is None:
+            raise HTTPException(503, "Authentication service unavailable")
+        username = (body.username or "").strip().lower()
+        if not username or not body.password:
+            raise HTTPException(400, "Username and password are required")
+        generation = auth_mgr.get_user_created_stamp(username)
+        if not await asyncio.to_thread(auth_mgr.verify_password, username, body.password) or generation is None:
+            raise HTTPException(401, "Invalid credentials")
+        if auth_mgr.totp_enabled(username):
+            if not body.totp_code:
+                return {"ok": False, "requires_totp": True, "username": username}
+            if not auth_mgr.totp_verify(username, body.totp_code):
+                raise HTTPException(401, "Invalid 2FA code")
+        token = await asyncio.to_thread(
+            auth_mgr.create_session_trusted, username, expected_generation=generation
+        )
+        if not token:
+            raise HTTPException(401, "Invalid credentials")
+        cookie_kwargs = dict(
+            key=SESSION_COOKIE,
+            value=token,
+            httponly=True,
+            samesite="lax",
+            secure=_secure_cookie(request),
+            path="/",
+        )
+        if body.remember:
+            cookie_kwargs["max_age"] = TOKEN_TTL
+        response.set_cookie(**cookie_kwargs)
+
+        default_model = ""
+        try:
+            from src.settings import get_setting
+
+            default_model = str(get_setting("default_model", "") or "")
+        except Exception:
+            logger.debug("default_model lookup failed", exc_info=True)
+
+        is_admin = False
+        privileges = {}
+        try:
+            is_admin = bool(auth_mgr.is_admin(username))
+            privileges = auth_mgr.get_privileges(username) or {}
+        except Exception:
+            logger.debug("privilege lookup failed for %s", username, exc_info=True)
+
+        return {
+            "ok": True,
+            "username": username,
+            "is_admin": is_admin,
+            "privileges": privileges,
+            "version": APP_VERSION,
+            "default_model": default_model,
+            "session_cookie": SESSION_COOKIE,
+            "session_ttl": TOKEN_TTL if body.remember else None,
+            "capabilities": {
+                "projects": True,
+                "unified_search": True,
+                "side_threads": True,
+                "push": False,
+                "in_app_notifications": True,
+            },
+        }
+
+    @router.post("/logout")
+    async def mobile_logout(request: Request, response: Response):
+        """Revoke the caller's mobile session cookie (idempotent)."""
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        token = request.cookies.get(SESSION_COOKIE)
+        if token and auth_mgr is not None:
+            auth_mgr.revoke_token(token)
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"ok": True}
+
+    @router.get("/me")
+    async def mobile_me(request: Request):
+        """Return current authenticated user profile and capabilities."""
+        owner = _require_mobile_owner(request)
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        privileges = {}
+        if owner and auth_mgr is not None and not is_delegated_credential(request):
+            try:
+                privileges = auth_mgr.get_privileges(owner) or {}
+            except Exception:
+                logger.debug("privilege lookup failed for %s", owner, exc_info=True)
+        default_model = ""
+        try:
+            from src.settings import get_setting
+
+            default_model = str(get_setting("default_model", "") or "")
+        except Exception:
+            logger.debug("default_model lookup failed", exc_info=True)
+        return {
+            "user": owner,
+            "is_admin": _is_admin(request, owner),
+            "privileges": privileges,
+            "version": APP_VERSION,
+            "default_model": default_model,
+            "capabilities": {
+                "projects": True,
+                "unified_search": True,
+                "side_threads": True,
+                "push": False,
+                "in_app_notifications": True,
+            },
+        }
 
     @router.get("/bootstrap")
     async def bootstrap(request: Request):
