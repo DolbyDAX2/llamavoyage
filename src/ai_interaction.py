@@ -1983,9 +1983,10 @@ async def do_edit_image(
                     else:
                         resp = await client.post(base_url + "/images", json=edit_payload, headers=headers)
                 else:
+                    multipart_headers = {k: v for k, v in (headers or {}).items() if k.lower() != "content-type"}
                     with path.open("rb") as f:
                         files = {"image": (path.name, f, mime)}
-                        resp = await client.post(edits_url, data=payload, files=files, headers=headers)
+                        resp = await client.post(edits_url, data=payload, files=files, headers=multipart_headers)
             finally:
                 if progress_task:
                     progress_task.cancel()
