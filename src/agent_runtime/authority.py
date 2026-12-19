@@ -773,9 +773,9 @@ def create_request_authority(request_text, *, owner=None, session_id=None, works
             - ({'host_shell'} if lan_host_lookup else set()))
     if admin_agent:
         # Language-agnostic core tool floor for admin agent sessions: never hide
-        # web lookup or shell tools solely because the prompt wasn't English.
+        # web lookup, shell, or image generation tools solely because the prompt wasn't English.
         # Non-admin users, disabled_tools, tool policies, and approvals still apply.
-        tools.update({'web_search', 'web_fetch', 'bash', 'python'})
+        tools.update({'web_search', 'web_fetch', 'bash', 'python', 'generate_image'})
         if image_attachment:
             tools.add('edit_image')
     # A coding target containing a service noun is a workspace request. A
