@@ -46,7 +46,7 @@ from typing import Any, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 
 from core.auth import TOKEN_TTL
 from core.database import (
@@ -56,6 +56,7 @@ from core.database import (
     Session as DbSession,
     SessionLocal,
     SessionProject,
+    utcnow_naive,
 )
 from routes.auth_routes import SESSION_COOKIE, _secure_cookie
 from src.auth_helpers import (
@@ -72,6 +73,34 @@ logger = logging.getLogger(__name__)
 MAX_LIMIT = 100  # hard clamp for every list endpoint
 _mobile_login_limiter = RateLimiter(max_requests=15, window_seconds=60)
 
+_NOTIFICATION_STATE_DDL = text(
+    "CREATE TABLE IF NOT EXISTS mobile_notification_state ("
+    "owner TEXT PRIMARY KEY, "
+    "last_read_at TEXT NOT NULL)"
+)
+_notif_state_ready = False
+
+
+def _ensure_notif_state_table(db) -> None:
+    global _notif_state_ready
+    if _notif_state_ready:
+        return
+    db.execute(_NOTIFICATION_STATE_DDL)
+    db.commit()
+    _notif_state_ready = True
+
+
+def _parse_iso_dt(value: Optional[str]) -> Optional[datetime]:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1]
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
 
 class MobileLoginRequest(BaseModel):
     username: str
@@ -79,6 +108,10 @@ class MobileLoginRequest(BaseModel):
     totp_code: str = ""
     remember: bool = True
     device_label: str = ""
+
+
+class MobileNotificationsReadRequest(BaseModel):
+    through: str = ""
 
 
 def _clamp_limit(limit: Any, default: int) -> int:
@@ -424,8 +457,8 @@ def setup_mobile_routes(session_manager=None) -> APIRouter:
             db.close()
 
     @router.get("/notifications")
-    async def list_notifications(request: Request, limit: int = 30):
-        """Owner-scoped recent NotificationLog rows.
+    async def list_notifications(request: Request, limit: int = 30, since: str = ""):
+        """Owner-scoped recent NotificationLog rows with in-app unread state.
 
         The real schema has no title/message/created_at columns: ``title``
         maps from task_name (falling back to status), ``message`` from body,
@@ -433,9 +466,21 @@ def setup_mobile_routes(session_manager=None) -> APIRouter:
         """
         owner = _require_mobile_owner(request)
         limit = _clamp_limit(limit, 30)
+        since_dt = _parse_iso_dt(since)
 
         db = SessionLocal()
         try:
+            _ensure_notif_state_table(db)
+            state_row = db.execute(
+                text(
+                    "SELECT last_read_at FROM mobile_notification_state "
+                    "WHERE owner = :owner"
+                ),
+                {"owner": owner},
+            ).fetchone()
+            last_read_at_str = state_row[0] if state_row else None
+            last_read_dt = _parse_iso_dt(last_read_at_str)
+
             q = db.query(
                 NotificationLog.id,
                 NotificationLog.task_name,
@@ -445,18 +490,76 @@ def setup_mobile_routes(session_manager=None) -> APIRouter:
             )
             if owner:
                 q = q.filter(NotificationLog.owner == owner)
+            if since_dt is not None:
+                q = q.filter(NotificationLog.timestamp > since_dt)
             rows = q.order_by(NotificationLog.timestamp.desc()).limit(limit).all()
+
+            unread_q = db.query(func.count(NotificationLog.id))
+            if owner:
+                unread_q = unread_q.filter(NotificationLog.owner == owner)
+            if last_read_dt is not None:
+                unread_q = unread_q.filter(NotificationLog.timestamp > last_read_dt)
+            unread_count = int(unread_q.scalar() or 0)
+
             return {
+                "unread_count": unread_count,
+                "last_read_at": last_read_at_str,
                 "notifications": [
                     {
                         "id": n.id,
                         "title": n.task_name or n.status or "Notification",
                         "message": n.body or "",
+                        "status": n.status or "",
                         "created_at": _iso(n.timestamp),
+                        "unread": bool(
+                            n.timestamp is not None
+                            and (last_read_dt is None or n.timestamp > last_read_dt)
+                        ),
                     }
                     for n in rows
-                ]
+                ],
             }
+        finally:
+            db.close()
+
+    @router.post("/notifications/read")
+    async def mark_notifications_read(
+        request: Request,
+        body: Optional[MobileNotificationsReadRequest] = None,
+    ):
+        """Advance the caller's in-app notification read cursor."""
+        owner = _require_mobile_owner(request)
+        through_dt = _parse_iso_dt(body.through if body else "") or utcnow_naive()
+        through_str = through_dt.isoformat() + "Z"
+
+        db = SessionLocal()
+        try:
+            _ensure_notif_state_table(db)
+            existing = db.execute(
+                text(
+                    "SELECT owner FROM mobile_notification_state "
+                    "WHERE owner = :owner"
+                ),
+                {"owner": owner},
+            ).fetchone()
+            if existing is not None:
+                db.execute(
+                    text(
+                        "UPDATE mobile_notification_state "
+                        "SET last_read_at = :ts WHERE owner = :owner"
+                    ),
+                    {"ts": through_str, "owner": owner},
+                )
+            else:
+                db.execute(
+                    text(
+                        "INSERT INTO mobile_notification_state (owner, last_read_at) "
+                        "VALUES (:owner, :ts)"
+                    ),
+                    {"owner": owner, "ts": through_str},
+                )
+            db.commit()
+            return {"ok": True, "last_read_at": through_str}
         finally:
             db.close()
 
