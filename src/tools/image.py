@@ -60,6 +60,46 @@ async def do_edit_image(content: str, owner: Optional[str] = None, *, incognito:
         # user's gallery row.
         q = q.filter(GalleryImage.owner == owner) if owner else q.filter(False)
         source = q.first()
+        if not source and owner and action == "prompt":
+            # Fallback: resolve user-uploaded image by upload ID or display filename (owner-scoped).
+            import json as _json
+            from src.constants import UPLOADS_DIR
+            uploads_root = Path(UPLOADS_DIR).resolve()
+            meta_file = uploads_root / "uploads.json"
+            if meta_file.is_file():
+                try:
+                    uploads_meta = _json.loads(meta_file.read_text(encoding="utf-8"))
+                except Exception:
+                    uploads_meta = {}
+                target_cf = str(image_id).strip().casefold()
+                matches = []
+                for entry in (uploads_meta.values() if isinstance(uploads_meta, dict) else []):
+                    if not isinstance(entry, dict) or str(entry.get("owner") or "") != owner:
+                        continue
+                    cand_ids = (
+                        str(entry.get("id") or "").strip().casefold(),
+                        str(entry.get("name") or "").strip().casefold(),
+                        str(entry.get("original_name") or "").strip().casefold(),
+                    )
+                    if target_cf and target_cf in cand_ids and entry.get("path"):
+                        matches.append(entry)
+                if matches:
+                    matches.sort(key=lambda e: str(e.get("uploaded_at") or e.get("created_at") or ""), reverse=True)
+                    raw_path = str(matches[0]["path"])
+                    cand_path = Path(raw_path).resolve()
+                    if not cand_path.is_file() and "/data/uploads/" in raw_path:
+                        rel_part = raw_path.split("/data/uploads/", 1)[1].lstrip("/")
+                        cand_path = (uploads_root / rel_part).resolve()
+                    if cand_path.is_relative_to(uploads_root) and cand_path.is_file():
+                        from src.settings import load_settings
+                        if not load_settings().get('image_gen_enabled', True):
+                            return {"error": "Image generation is disabled by the administrator.", "exit_code": 1}
+                        prompt = str(args.get('prompt') or '').strip()
+                        if not prompt:
+                            return {"error": "prompt is required for instruction-based editing", "exit_code": 1}
+                        db.close()
+                        from src.ai_interaction import do_edit_image as edit_with_model
+                        return await edit_with_model(prompt, str(cand_path), owner=owner, size='auto', incognito=incognito)
         if not source:
             return {"error": "Image not found", "exit_code": 1}
 
