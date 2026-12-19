@@ -63,8 +63,8 @@ async def do_edit_image(content: str, owner: Optional[str] = None, *, incognito:
         if not source and owner and action == "prompt":
             # Fallback: resolve user-uploaded image by upload ID or display filename (owner-scoped).
             import json as _json
-            from src.constants import UPLOADS_DIR
-            uploads_root = Path(UPLOADS_DIR).resolve()
+            from src.constants import UPLOAD_DIR
+            uploads_root = Path(UPLOAD_DIR).resolve()
             meta_file = uploads_root / "uploads.json"
             if meta_file.is_file():
                 try:
