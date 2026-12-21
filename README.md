@@ -33,8 +33,8 @@
   - **Text-to-Speech:** Built-in **Edge TTS** (free online neural voices, zero ML/GPU footprint), **Local GPU (Kokoro-82M)**, **Browser**, or any OpenAI-compatible `/v1/audio/speech` endpoint (e.g. CPU-only **Piper TTS** via `openedai-speech` / `speaches`, or OpenAI).
   - **Voice Loop:** Turn-based hands-free conversation with Web Audio API (`AnalyserNode`) silence auto-stop.
 - **On-Demand Heavy Tools** — Heavy extensions like Playwright/MCP load lazily when needed so baseline RAM and startup stay lean.
-- **Android Companion App** — Native Kotlin/Compose mobile client ([llamavoyage-android](https://github.com/DolbyDAX2/llamavoyage-android)) with Velvet Obsidian UI, multi-server profiles, username/password + 2FA login, live SSE chat, model picker, tool approvals, file/image uploads, Share Intent, voice input, authenticated image viewer, Unified Search, and in-app notification polling backed by [`docs/MOBILE_API.md`](docs/MOBILE_API.md).
-- **Extended Workspace Modules** — Projects, Unified Search (`/api/search/all`), Side-threads, Source Control/Git panel, Unified Library, Brain/Markdown Vault, Automations/Activity, configurable Admin signup referral Q&A, and lightweight `httpx` v2 ChromaDB client (no `chromadb-client`/`orjson` SDK dependency).
+- **Android App** — Native companion client ([llamavoyage-android](https://github.com/DolbyDAX2/llamavoyage-android)) with Velvet Obsidian UI, multi-server login, streaming chat, tool approvals, uploads, and search. See [`docs/MOBILE_API.md`](docs/MOBILE_API.md).
+- **Workspace Extras** — Projects, unified search (`/api/search/all`), side-threads, Git panel, unified library, Markdown vault, activity view, and configurable signup referral Q&A.
 
 ## Quick Start
 
