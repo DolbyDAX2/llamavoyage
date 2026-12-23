@@ -37,6 +37,13 @@ def image_edit_size(model_id: str, width: int, height: int) -> str:
             abs(math.log((candidate[0] / candidate[1]) / (width / height))),
             abs(candidate[0] * candidate[1] - width * height),
         ))
+    else:
+        max_side = 1024
+        longest = max(width, height)
+        if longest > max_side:
+            scale = max_side / longest
+            width = max(64, round((width * scale) / 16) * 16)
+            height = max(64, round((height * scale) / 16) * 16)
     return f"{width}x{height}"
 
 
